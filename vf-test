@@ -1,0 +1,467 @@
+#!/bin/bash
+# ============================================================
+# Solaruma · VIDEO REPAIR 测试环境
+#
+#   vf-test              跑全部
+#   vf-test scan         只跑某一组（可多个：vf-test scan process）
+#   vf-test --keep       跑完保留现场（默认自动删）
+#   vf-test --list       列出所有组
+#
+# 隔离保证：
+#   配置和缓存都指到一次性临时目录，绝不可能改到工具目录里的真配置。
+#   所有测试视频在临时目录生成，跑完全部删掉。
+# ============================================================
+set -u
+
+# ---- 定位被测程序（解析软链，和 vf 用同一套逻辑）----
+_self="${BASH_SOURCE[0]:-$0}"
+while [ -L "$_self" ]; do
+  _d=$(cd -P "$(dirname "$_self")" && pwd)
+  _l=$(readlink "$_self")
+  case "$_l" in /*) _self="$_l" ;; *) _self="$_d/$_l" ;; esac
+done
+BASE=$(cd -P "$(dirname "$_self")" && pwd)
+TOOL="$BASE/vf"
+
+FF=$(command -v ffmpeg) || { echo "需要 ffmpeg" >&2; exit 2; }
+P=0; F=0; KEEP=0
+GROUPS_ARG=""
+
+for a in "$@"; do
+  case "$a" in
+    --keep) KEEP=1 ;;
+    --list) echo "scan process ui safety render"; exit 0 ;;
+    -*) echo "未知参数: $a" >&2; exit 2 ;;
+    *) GROUPS_ARG="$GROUPS_ARG $a" ;;
+  esac
+done
+
+# ---- 颜色（只给测试报告用，不影响被测程序）----
+if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
+  G=$'\033[32m'; R=$'\033[31m'; Y=$'\033[33m'; D=$'\033[2m'; Z=$'\033[0m'
+else
+  G=''; R=''; Y=''; D=''; Z=''
+fi
+
+ok(){ P=$((P+1)); printf '  %s✓%s %s\n' "$G" "$Z" "$1"; }
+ng(){ F=$((F+1)); printf '  %s✗%s %s\n' "$R" "$Z" "$1"
+      [ -n "${2:-}" ] && printf '      %s期望: %s%s\n' "$D" "$2" "$Z"
+      [ -n "${3:-}" ] && printf '      %s实际: %s%s\n' "$D" "$3" "$Z"; return 0; }
+eq(){ # eq 描述 期望 实际
+  if [ "$2" = "$3" ]; then ok "$1"; else ng "$1" "$2" "$3"; fi
+}
+has(){ # has 描述 文本 子串
+  case "$2" in *"$3"*) ok "$1" ;; *) ng "$1" "含「$3」" "$(printf '%s' "$2" | head -3 | tr '\n' ' ')" ;; esac
+}
+hasnt(){ case "$2" in *"$3"*) ng "$1" "不含「$3」" "实际包含";; *) ok "$1" ;; esac }
+
+# ---- 隔离环境 ----
+T=$(mktemp -d "${TMPDIR:-/tmp}/vft.XXXXXX") || exit 2
+cleanup(){ [ "$KEEP" = "1" ] && { echo; echo "现场保留: $T"; } || rm -rf "$T"; }
+trap cleanup EXIT INT TERM
+export VF_CONF="$T/config"
+export VF_CACHE="$T/cache"
+export NO_COLOR=1              # 断言比对不受颜色码干扰
+mkdir -p "$T/cache" "$T/fix"
+
+echo "${D}环境: $T${Z}"
+echo "${D}被测: $TOOL${Z}"
+echo
+
+# ---- 造 fixture（一次生成，各组复用）----
+mkfix(){
+  local d="$T/fix"
+  $FF -loglevel error -f lavfi -i "testsrc2=duration=3:size=160x120:rate=25" \
+      -c:v libx264 -preset ultrafast -pix_fmt yuv420p -y "$d/normal.mp4" 2>/dev/null
+  $FF -loglevel error -i "$d/normal.mp4" -c copy -movflags +faststart -y "$d/faststart.mp4" 2>/dev/null
+  $FF -loglevel error -f lavfi -i "testsrc2=duration=3:size=160x120:rate=25" \
+      -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
+      -movflags frag_keyframe+empty_moov+default_base_moof -y "$d/frag.mp4" 2>/dev/null
+  head -c 20000 "$d/normal.mp4" > "$d/truncated.mp4"
+  $FF -loglevel error -f lavfi -i "testsrc2=duration=2:size=160x120:rate=25" \
+      -c:v mpeg4 -y "$d/fake_avi.avi" 2>/dev/null
+  : > "$d/empty.mp4"
+  cp "$d/frag.mp4" "$d/带 空格 的名字.mp4"
+}
+mkfix
+
+# 一个能跑的扫描场景：dir 里放 1 层 + 2 层子目录各一个文件
+mkscene(){
+  local d="$1"; rm -rf "$d"; mkdir -p "$d/sub/sub2"
+  cp "$T/fix/frag.mp4" "$d/a.mp4"
+  cp "$T/fix/frag.mp4" "$d/sub/b.mp4"
+  cp "$T/fix/frag.mp4" "$d/sub/sub2/c.mp4"
+}
+conf(){
+  printf "DIR='%s'\nDEPTH=%s\nSTATUSES='%s'\nAFTER=%s\nACTION=%s\nLANG_UI=zh\n" "$1" "$2" "$3" "${4:-move}" "${5:-remux}" > "$VF_CONF"
+  # 「重新扫描」在有旧报告时会先要求确认；测试要稳定，每次改配置都从「无报告」开始
+  rm -f "$VF_CACHE"/scan-*.tsv "$VF_CACHE"/plan-*.tsv 2>/dev/null
+}
+run(){ printf '%s\n' "$1" | "$TOOL" 2>&1; }
+
+# ============================================================
+t_scan(){
+  echo "${Y}── scan ──${Z}"
+  local o d="$T/s1"
+  mkscene "$d"
+
+  # 结构判定：一个目录只放一种文件，判定才可精确断言
+  local d1="$T/sc_normal"; rm -rf "$d1"; mkdir -p "$d1"
+  cp "$T/fix/normal.mp4" "$d1/"
+  conf "$d1" 0 REINDEX,EXT,BROKEN,OK move
+  o=$(run '2
+
+8')
+  eq "尾部 moov 的普通 mp4 判为 OK" "1" "$(printf '%s' "$o" | awk '/^  正常 +[0-9]/{print $2}')"
+  # 零值不再显示，所以「一个都没有」= 这一行压根不存在
+  eq "尾部 moov 不误判成 BROKEN" "" "$(printf '%s' "$o" | awk '/^  文件头损坏 +[0-9]/{print $2}')"
+
+  local d2="$T/sc_nomoov"; rm -rf "$d2"; mkdir -p "$d2"
+  cp "$T/fix/truncated.mp4" "$d2/"
+  conf "$d2" 0 REINDEX,EXT,BROKEN,OK move
+  o=$(run '2
+
+8')
+  eq "真截断判为 BROKEN" "1" "$(printf '%s' "$o" | awk '/^  文件头损坏 +[0-9]/{print $2}')"
+
+  local d3="$T/sc_frag"; rm -rf "$d3"; mkdir -p "$d3"
+  cp "$T/fix/frag.mp4" "$d3/"
+  conf "$d3" 0 REINDEX,EXT,BROKEN,OK move
+  o=$(run '2
+
+8')
+  eq "碎片 fMP4 判为 REINDEX" "1" "$(printf '%s' "$o" | awk '/^  无索引\/碎片化 +[0-9]/{print $2}')"
+
+  # 扫描范围三档
+  conf "$d" 0 REINDEX move
+  eq "扫描范围=只看当前文件夹 → 1 个" "1" "$(run '2
+
+8' | grep -o '候选文件: [0-9]*' | head -1 | awk '{print $2}')"
+  conf "$d" 1 REINDEX move
+  eq "扫描范围=含 1 层 → 2 个" "2" "$(run '2
+
+8' | grep -o '候选文件: [0-9]*' | head -1 | awk '{print $2}')"
+  conf "$d" 9 REINDEX move
+  eq "扫描范围=最多 9 层 → 3 个" "3" "$(run '2
+
+8' | grep -o '候选文件: [0-9]*' | head -1 | awk '{print $2}')"
+  conf "$d" 0 REINDEX move
+  has "扫描行用人话不是「递归 N 层」" "$(run '2
+
+8')" "只看当前文件夹"
+}
+
+# ============================================================
+t_process(){
+  echo "${Y}── process ──${Z}"
+  local o d="$T/p1"; rm -rf "$d"; mkdir -p "$d"
+  cp "$T/fix/frag.mp4" "$d/a.mp4"
+  cp "$T/fix/truncated.mp4" "$d/bad.mp4"
+  conf "$d" 0 REINDEX,BROKEN move
+
+  o=$(run '2
+
+4
+1
+1
+2
+8')
+  has "成功的文件生成产物" "$(ls -1 "$d/_reindexed"/*.mp4 2>/dev/null | head -1)" "mp4"
+  has "源文件移进 _quarantine" "$([ -d "$d/_quarantine" ] && echo yes)" "yes"
+  has "统计块出现" "$o" "本次处理"
+  has "成功符号 ✓" "$o" "✓ 成功"
+  has "失败文件不删源（仍在 _quarantine）" "$([ -f "$d/_quarantine/bad.mp4" ] && echo yes)" "yes"
+
+  # 判重：再跑一次应跳过
+  mv -f "$d/_quarantine"/*.mp4 "$d/" 2>/dev/null
+  o=$(run '2
+
+4
+1
+1
+2
+8')
+  has "重复运行会跳过已处理" "$o" "跳过"
+
+  # 带空格文件名
+  local d2="$T/p2"; rm -rf "$d2"; mkdir -p "$d2"
+  cp "$T/fix/frag.mp4" "$d2/带 空格 的.mp4"
+  conf "$d2" 0 REINDEX move
+  o=$(run '2
+
+4
+1
+1
+2
+8')
+  has "空格文件名能处理" "$(ls -1 "$d2/_reindexed"/*.mp4 2>/dev/null | wc -l | tr -d ' ')" "1"
+}
+
+# ============================================================
+t_ui(){
+  echo "${Y}── ui ──${Z}"
+  local o d="$T/u1"; mkscene "$d"; conf "$d" 1 REINDEX move
+  o=$(run '8')
+
+  has "主菜单 8 项" "$o" "8) 退出"
+  # 批量改名：编辑器微调入口 + 预览紧凑格式 + 冲突指名
+  local o5; o5=$(run '5
+9' )
+  has "改名菜单有编辑器微调" "$o5" "在编辑器里微调"
+  has "改名菜单 9 项（返回在最末）" "$o5" "9) 返回上级"
+  has "主菜单没有括号解说（更多）" "$o" "7) 更多"
+  # 两列：操作在左，当前值在右；旧的独立状态行已撤
+  has "主菜单两列-选目录带值" "$o" "选目录"
+  has "主菜单两列-开始处理带方式" "$o" "开始处理"
+
+  # 扫描明细：用界面词 + 数量、只显示文件名、不摆内部状态码
+  local slug rp
+  slug=$(printf '%s' "$d" | md5 | cut -c1-12)
+  rp="$VF_CACHE/scan-$slug.tsv"
+  printf 'OK\t-\t/tmp/fake/a.mp4\nEXT\t后缀 .mp4 实际 avi\t/tmp/fake/b.mp4\nBROKEN\t缺 moov\t/tmp/fake/c.mp4\n' > "$rp"
+  local o6; o6=$(run '3
+2
+
+8')
+  has "明细分类带数量" "$o6" "后缀不符（1 个）"
+  hasnt "明细不摆内部状态码" "$o6" "EXT（"
+  hasnt "明细不显示完整路径" "$o6" "/tmp/fake/"
+  has "明细只显示文件名" "$o6" "c.mp4"
+  hasnt "不再有独立的目录行" "$o" "  目录  "
+  hasnt "不再有独立的结果行" "$o" "  结果  "
+  hasnt "主菜单不再顶「递归」" "$o" "递归"
+  hasnt "主菜单不再显示设置快照" "$o" "设置  REINDEX"
+  has "设置菜单里显示扫描范围白话" "$(run '6
+8
+8')" "含 1 层子文件夹"
+  # 两列要有列头，否则用户不知道右列是什么
+  has "主菜单有列头-操作" "$o" "操作"
+  has "主菜单有列头-当前" "$o" "当前"
+  has "设置菜单有列头" "$(run '6
+9
+8')" "当前"
+
+  o=$(run '6
+8
+8')
+  has "设置第 4 项是扫描范围" "$o" "4) 扫描范围"
+  hasnt "设置里不出现「递归层数」" "$o" "递归层数"
+
+  o=$(run '6
+4
+1
+8
+8')
+  has "扫描范围可改为只看当前" "$o" "已设为：只看当前文件夹"
+  has "配置已写入 DEPTH=0" "$(grep '^DEPTH' "$VF_CONF")" "DEPTH=0"
+
+  o=$(run '7
+5
+8')
+  has "「更多」能进能回" "$o" "重试上次失败"
+
+  o=$(run '6
+5
+1
+8
+8')
+  has "输出目录走选项" "$o" "输出目录"
+}
+
+# ============================================================
+t_safety(){
+  echo "${Y}── safety ──${Z}"
+  local o d="$T/sf"; rm -rf "$d"; mkdir -p "$d"
+  cp "$T/fix/frag.mp4" "$d/a.mp4"
+  printf "DIR='%s'\nDEPTH=0\nSTATUSES='REINDEX'\nAFTER=delete\n" "$d" > "$VF_CONF"
+
+  o=$(run '2
+
+4
+DELETE2
+8')
+  eq "DELETE 输错 → 没有产物" "0" "$(ls -1 "$d/_reindexed"/*.mp4 2>/dev/null | wc -l | tr -d ' ')"
+  has "源文件还在" "$([ -f "$d/a.mp4" ] && echo yes)" "yes"
+
+  # $ 路径拒绝（conf 里不能有 DIR，否则列表多一项「上次使用」导致编号错位）
+  # 最近目录也会多一项，这里清掉，保证「手动输入」还是第 2 项
+  printf "DEPTH=0\nSTATUSES='REINDEX'\nAFTER=move\n" > "$VF_CONF"
+  rm -f "${VF_CACHE}/recent.txt" 2>/dev/null
+  o=$(printf '1\n2\n/tmp/$(whoami)\n8\n' | "$TOOL" 2>&1)
+  case "$o" in
+    *"已拒绝"*|*"不是有效"*) ok "\$ 路径被拒绝" ;;
+    *) ng "\$ 路径被拒绝" "已拒绝" "$(printf '%s' "$o" | tail -2 | tr '\n' ' ')" ;;
+  esac
+
+  # 缺依赖
+  local pb="$T/pbin"; mkdir -p "$pb"
+  ln -sf "$(command -v python3)" "$pb/python3" 2>/dev/null
+  o=$(printf '8\n' | PATH="$pb:/usr/bin:/bin" "$TOOL" 2>&1)
+  has "缺 ffmpeg 时明确退出" "$o" "缺少依赖"
+}
+
+# ============================================================
+t_polish(){
+  echo "${Y}── polish（缩略 / 清单 / 预览）──${Z}"
+  local d="$T/pl"; mkdir -p "$d/sub"
+  conf "$d" 1 REINDEX move
+  local slug rp long
+  slug=$(printf '%s' "$d" | md5 | cut -c1-12)
+  rp="$VF_CACHE/scan-$slug.tsv"
+  long="这是一个用于验证超长文件名缩略显示逻辑的测试样本_不含任何真实标题_0123456789"
+
+  printf 'REINDEX\t无索引\t%s/sub/%s.mp4\n' "$d" "$long" > "$rp"
+  printf 'REINDEX\t无索引\t%s/短名.mp4\n' "$d" >> "$rp"
+
+  # 挑文件菜单：长名缩略、短名不动
+  local o; o=$(run '4
+3')
+  has "长文件名被缩略（有省略号）" "$o" "…"
+  has "缩略后仍保留扩展名" "$o" ".mp4"
+  has "短文件名不缩略" "$o" "短名.mp4"
+  hasnt "列表里没有完整长名" "$o" "$long"
+
+  # 勾选后要列出具体选了哪些
+  local o2; o2=$(run '4
+3
+1 2')
+
+  has "挑文件后列出清单" "$o2" "要处理这 2 个文件"
+  has "清单里有文件名" "$o2" "短名.mp4"
+
+  # 处理状态多选后列出中文名，不甩内部码
+  # 起始给两类、只勾一类，才有「变化」可打印（勾成原样只会说「保持」）
+  conf "$d" 1 REINDEX,EXT move
+  printf 'REINDEX\t无索引\t%s/sub/x.mp4\n' "$d" > "$rp"
+  local o3; o3=$(run '6
+1
+1
+8
+8')
+  has "状态多选后列中文清单" "$o3" "要处理这 1 类：无索引/碎片化"
+  hasnt "状态清单不出现内部码" "$o3" "要处理这 1 类：REINDEX"
+
+  # 扫描明细：文件名缩略 + 分类带数量（先铺回 2 条报告，前面的用例会改配置）
+  conf "$d" 1 REINDEX move
+  printf 'REINDEX\t无索引\t%s/sub/%s.mp4\n' "$d" "$long" > "$rp"
+  printf 'REINDEX\t无索引\t%s/短名.mp4\n' "$d" >> "$rp"
+  local o4; o4=$(run '3
+1
+
+8')
+  has "明细分类带数量" "$o4" "无索引/碎片化（2 个）"
+  hasnt "明细不显示完整路径" "$o4" "$d/sub"
+
+  # 改名预览只显示文件名，不显示路径
+  # 预览前会重新 build_plan，所以配置必须是「真能改名」的（早先靠手造 plan 不行，会被覆盖）
+  touch "$d/sub/电影A_HD中字.mp4" "$d/电影B_HD中字.mp4"
+  conf "$d" 1 REINDEX move
+  printf "RENAME_MODE=suggest\nSUGGEST_PATTERNS='_HD中字'\n" >> "$VF_CONF"
+  printf 'REINDEX\t无索引\t%s/sub/电影A_HD中字.mp4\n' "$d" > "$rp"
+  printf 'REINDEX\t无索引\t%s/电影B_HD中字.mp4\n' "$d" >> "$rp"
+  local o5; o5=$(run '5
+4
+
+8')
+  has "改名预览显示文件名对" "$o5" "→ 电影"
+  has "改名预览带旧名" "$o5" "_HD中字.mp4 → "
+  hasnt "改名预览不带目录" "$o5" "$d/sub/电影A"
+}
+
+# 伪终端测试：走真人的那条路（fzf 菜单 / Space 勾选 / Enter 确认）。
+# 不截图断言——fzf 用备用屏幕，抓不到画面。改成断言副作用：
+# 一路点下来，扫描报告必须真的被删掉；哪一步没生效，文件就还在。
+t_tty(){
+  echo "${Y}── tty（伪终端跑 fzf 真实路径）──${Z}"
+  if ! command -v script >/dev/null 2>&1; then
+    echo "  ${D}(跳过：本机没有 script 命令)${Z}"; return
+  fi
+  if ! command -v fzf >/dev/null 2>&1; then
+    echo "  ${D}(跳过：本机没有 fzf)${Z}"; return
+  fi
+
+  local d="$T/tty1"; mkdir -p "$d"
+  conf "$d" 1 REINDEX move
+  local slug rp
+  slug=$(printf '%s' "$d" | md5 | cut -c1-12)
+  rp="$VF_CACHE/scan-$slug.tsv"
+  printf 'REINDEX\t无索引\t%s/x.mp4\n' "$d" > "$rp"
+  touch "$VF_CACHE/plan-$slug.tsv"
+  if [ ! -s "$rp" ]; then ng "TTY 用例前置：造扫描报告" "有报告" "没造出来"; return; fi
+
+  # 按键：C-n 是 fzf 的下一项（Down 在伪终端里不稳定，C-n 稳）
+  # 主菜单→更多→清理→Space 勾第一项→Enter 确认→删除→回车→回主菜单→退出
+  (
+    sleep 3
+    printf '\016\016\016\016\016\016'; sleep 0.6; printf '\r'
+    sleep 2.5
+    printf '\016\016\016'; sleep 0.6; printf '\r'
+    sleep 3
+    printf ' '; sleep 1.2; printf '\r'
+    sleep 2
+    printf '\r'
+    sleep 2
+    printf '\r'
+    sleep 1.5
+    printf '\016\016\016\016'; sleep 0.6; printf '\r'
+    sleep 2
+    printf '\016\016\016\016\016\016\016'; sleep 0.6; printf '\r'
+    sleep 1
+  ) | TERM=xterm-256color script -q /dev/null "$TOOL" >/dev/null 2>&1
+
+  if [ -f "$rp" ]; then
+    ng "TTY 路径：Space 勾选 + Enter 确认能删掉报告" "报告已删除" "文件还在（fzf 路径某步没生效）"
+  else
+    ok "TTY 路径：Space 勾选 + Enter 确认能删掉报告"
+  fi
+
+  # 清理残骸，避免污染后续用例（用被测程序自己的 tmp 目录）
+  rm -rf "$(dirname "$TOOL")/tmp"/vfchk.* 2>/dev/null
+}
+
+t_render(){
+  echo "${Y}── render ──${Z}"
+  local o
+  eq "--version 带产品名" "Video Repair Utility  v1.2" "$("$TOOL" --version)"
+
+  conf "$T/fix" 0 REINDEX move
+  o=$(run '8')
+  hasnt "非 TTY 输出不含颜色码" "$o" "$(printf '\033')["
+  has "非 TTY 仍有标题行" "$o" "VIDEO REPAIR"
+  has "非 TTY 符号降级为纯字符" "$(run '2
+
+4
+1
+1
+2
+8')" "✓ 成功"
+
+  # NO_COLOR 已被 export，这里再确认一次真 TTY 也不上色
+  o=$(NO_COLOR=1 run '8')
+  hasnt "NO_COLOR 生效" "$o" "$(printf '\033')["]
+}
+
+# ============================================================
+echo "${D}生成 fixture...${Z}"; echo
+[ -x "$TOOL" ] || { echo "${R}找不到被测程序: $TOOL${Z}" >&2; exit 2; }
+
+if [ -z "$GROUPS_ARG" ]; then
+  t_scan; t_process; t_ui; t_safety; t_polish; t_tty; t_render
+else
+  for g in $GROUPS_ARG; do
+    case "$g" in
+      scan) t_scan ;; process) t_process ;; ui) t_ui ;;
+      safety) t_safety ;; polish) t_polish ;; tty) t_tty ;; render) t_render ;;
+      *) echo "${R}未知组: $g${Z}" >&2 ;;
+    esac
+  done
+fi
+
+echo
+printf '%s────────────────────────────────────────%s\n' "$D" "$Z"
+if [ "$F" -eq 0 ]; then
+  printf '  %s全部通过  %d 项%s\n' "$G" "$P" "$Z"
+else
+  printf '  %s通过 %d / 失败 %d%s\n' "$R" "$P" "$F" "$Z"
+fi
+[ "$F" -eq 0 ] || exit 1

@@ -1,0 +1,84 @@
+#!/bin/bash
+# vf-check —— 硬栅栏：语法 / 静态检查 / 自定义规则 / 测试，任一不过就退出 1
+# 提交前必须这条全绿，不靠"我看了没问题"。
+set -u
+cd "$(dirname "$0")" || exit 1
+
+fail=0
+step() { printf '\n\033[1m%s\033[0m\n' "$1"; }
+bad()  { printf '  \033[31m✗ %s\033[0m\n' "$1"; fail=1; }
+ok()   { printf '  \033[32m✓ %s\033[0m\n' "$1"; }
+
+# ── 1. 语法 ────────────────────────────────────────────────
+step "1/4  语法（bash -n）"
+if bash -n vf 2>/tmp/vfcheck.$$; then
+  ok "vf 语法正确"
+else
+  bad "vf 语法错误："
+  sed 's/^/      /' /tmp/vfcheck.$$
+fi
+rm -f /tmp/vfcheck.$$
+
+# ── 2. shellcheck ──────────────────────────────────────────
+step "2/4  静态检查（shellcheck）"
+if ! command -v shellcheck >/dev/null 2>&1; then
+  printf '  \033[33m! 没装 shellcheck，跳过（brew install shellcheck）\033[0m\n'
+else
+  # error 级别必须为 0 —— 这是唯一不可豁免的档
+  errs=$(shellcheck -S error -f gcc vf 2>&1)
+  if [ -z "$errs" ]; then
+    ok "0 error"
+  else
+    bad "shellcheck 报 error（必须先修）："
+    printf '%s\n' "$errs" | sed 's/^/      /'
+  fi
+  # warning 只提示，不阻断（已知误报要显式 disable 标注，不是无视）
+  wn=$(shellcheck -S warning -f gcc vf 2>&1 | grep -c 'warning:' || true)
+  [ "${wn:-0}" -gt 0 ] && printf '  \033[33m! %s 个 warning（不阻断，但每个都该确认是误报还是真问题）\033[0m\n' "$wn"
+fi
+
+# ── 3. 自定义规则：$变量 紧跟中文 ──────────────────────────
+step "3/4  规则检查（\$变量 紧跟中文）"
+adj=$(python3 - <<'PY'
+import re
+bad = []
+for i, line in enumerate(open('vf', encoding='utf-8'), 1):
+    if line.lstrip().startswith('#'):      # 纯注释行不执行，里面的 $VAR 是假警报
+        continue
+    for m in re.finditer(r'\$[A-Za-z_][A-Za-z0-9_]*', line):
+        nxt = line[m.end():m.end() + 1]
+        if nxt and ord(nxt) > 127:
+            bad.append(i)
+            break
+print(' '.join(map(str, bad)))
+PY
+)
+if [ -z "$adj" ]; then
+  ok "没有变量紧跟中文的隐患"
+else
+  bad "这些行 \$变量 后面直接跟中文（会被并进变量名）：第 $adj 行"
+fi
+
+# ── 4. 测试 ────────────────────────────────────────────────
+step "4/4  测试（vf-test）"
+if [ ! -x ./vf-test ]; then
+  bad "vf-test 不存在或不可执行"
+else
+  if out=$(./vf-test 2>&1); then
+    printf '%s\n' "$out" | grep -E '通过' | sed 's/^/  /'
+    ok "全部通过"
+  else
+    bad "测试未全过："
+    printf '%s\n' "$out" | grep '✗' | sed 's/^/      /'
+  fi
+fi
+
+# ── 结论 ───────────────────────────────────────────────────
+printf '\n'
+if [ "$fail" = "0" ]; then
+  printf '\033[32m硬栅栏全过，可以提交\033[0m\n'
+  exit 0
+else
+  printf '\033[31m有栅栏未过，不许提交\033[0m\n'
+  exit 1
+fi

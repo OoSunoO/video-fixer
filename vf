@@ -1,0 +1,2411 @@
+#!/bin/bash
+
+# 隐私：配置、扫描报告、日志里都有完整文件名和路径，别让同机其他用户读到
+umask 077
+# VIDEO REPAIR（vf）· Solaruma 工具集 — 视频体检 / 修复 / 批量重命名
+#
+# 用法：
+#   vf                     交互菜单（日常就用这个）
+#   vf "<目录>"             直接进菜单并扫描该目录
+#   vf --help              这段说明
+#   vf --version           版本
+#   vf --lang en           界面术语用英文（zh | en）
+#   vf --selftest          检查语言包完整性
+#   vf-test                自测 34 项（隔离环境，不碰真配置）
+#   vf-test scan           只跑一组：scan | process | ui | safety | render
+#   vf-test --keep         跑完保留现场，方便查失败
+#
+# 典型流程：
+#   1) vf → 1) 选目录 → 自动扫描
+#   2) 3) 看结果明细（按状态分类看）
+#   3) 4) 开始处理（可选：只处理某一类 / 手动挑几个）
+#   4) 检查 <目录>/_reindexed/ 里的成品能不能播
+#   5) 收工 → 7) 更多 → 4) 清理（删报告和日志）
+#
+# 主菜单：
+#   1 选目录    2 重新扫描   3 看结果明细   4 开始处理
+#   5 批量改名  6 设置       7 更多         8 退出
+#
+# 扫描的 5 种状态：
+#   OK          正常，不用动
+#   REINDEX     碎片化 / 缺索引 → 重封装可修（主要目标）
+#   EXT         后缀和实际格式不符 → 只改名即可
+#   BADDECODE   前 30 秒解码报错（要先在设置里开「解码检查」）
+#   BROKEN      容器头坏了（缺 moov / init）→ 基本修不了，只能隔离
+#
+# 处理后的两个子目录：
+#   _reindexed/     修好的成品（沿用原文件名）
+#   _quarantine/    处理过的源文件（成功失败都移进来，主目录只留正常文件）
+#
+# 依赖：ffmpeg / ffprobe / python3（缺了启动时提示怎么装）
+# 数据全部在工具目录内（便携，不污染 $HOME）：
+#   ~/bin/video-fixer/{vf, vf-test, config, cache/, tmp/, backup/}
+#
+# 原则：只换容器不转码（不损失画质）；扫描只读；删源文件需手输 DELETE
+# 并行：不做 —— -c copy 是纯 IO 搬运，同盘并发更慢（USB 机械盘 150→60-80MB/s）
+
+# ============================================================
+# TODO（待实现）：NOINIT 借 init 修复
+# ------------------------------------------------------------
+# 背景：网页下载的 fMP4 有时只有 moof+mdat 分片，缺开头约 1KB 的初始化段
+#       （ftyp+moov），播放器完全打不开。2026-11-28 已手工验证可行：
+#       示例A.mp4（约 445MB / 638 分片）借同参数正常文件（示例B.mp4）的 1139 字节头救回，
+#       最终时长/帧数/系统解码均正常。
+#
+# 实现步骤（缺一不可，顺序不能变）：
+#   1) 找候选 init：同目录或同级目录的正常 fMP4 文件
+#   2) 三项参数必须全一致才能借：
+#        a. tfhd:  track_id / flags           例 0x3a、256=视频 257=音频
+#        b. avcC:  profile_idc / level_idc / SPS 字节   ← 最容易漏！
+#        c. mdhd:  timescale                  例 90000 / 44100
+#      只比对 a 就拼，会得到「ffmpeg 能播、系统播放器黑屏卡死」的坏文件。
+#   3) 拼接后先用 ffmpeg 软解验证 —— 但这只是必要条件，不是充分条件。
+#   4) 必须用系统解码器复验（等价 QuickTime）：
+#        perl -e 'alarm 25; exec @ARGV' qlmanage -t -s 480 -o <dir> <file>
+#      能出缩略图才算过；卡住不返回 = avcC 与码流不符（软解会自愈、硬解不会）。
+#   5) avcC 不符时的补救（无损、约 2 秒/445MB，实测有效）：
+#        ffmpeg -i x.mp4 -c copy -bsf:v h264_mp4toannexb -f mpegts t.ts
+#        ffmpeg -i t.ts -c copy -bsf:a aac_adtstoasc out.mp4
+#      让 ffmpeg 用码流里的 in-band SPS/PPS 重建 avcC。
+#      前提：码流每个 IDR 前自带 SPS/PPS（可用 NAL type 7/8 扫描确认）。
+#   6) 全部通过才落到输出目录；任一步失败：不覆盖、不删源、记 FAIL。
+#
+# 现状：这类文件目前判为 BROKEN（缺 init 段），只列出、不处理。
+# 规模：实测小样本中仅个别文件属此类，且已手工验证，故暂缓实现。
+# ============================================================
+
+set -u
+VERSION="1.2"
+TOOLS_BRAND="SOLARUMA TOOLS"       # 工具集标识（弱化显示）
+TOOL_TITLE="VIDEO REPAIR"          # 当前工具名（视觉主体）
+TOOL_PRODUCT="Video Repair Utility"
+TOOL_TAGLINE="Repair damaged video files."
+
+# ---------- 颜色（太阳科技视觉语言）----------
+# 只在真终端启用：管道/重定向/TERM=dumb 时全部为空串，
+# 保证日志和 `| grep` 输出干净。遵循 NO_COLOR 社区约定。
+# 注意：这些变量绝不能进 printf 的宽度计算位置，否则 %-20s 会按颜色码长度算。
+if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ] && [ -z "${NO_COLOR:-}" ]; then
+  C_RST=$'\033[0m'
+  C_B=$'\033[1m'
+  C_DIM=$'\033[2m'
+  C_OK=$'\033[32m'
+  C_WARN=$'\033[33m'
+  C_ERR=$'\033[31m'
+  # Solaruma 品牌色：日光金 #D9A34A、深空蓝 #0B2D52。
+  # 256 色终端取最接近的索引；8 色终端降级为黄/蓝——
+  # #0B2D52 在黑色背景上几乎不可见，必须提亮才读得出。
+  case "${TERM:-}" in
+    *256color*|*truecolor*|*24bit*)
+      C_GOLD=$'\033[38;5;220m'    # #FFD700 亮金
+      C_AMBER=$'\033[38;5;214m'   # #FFBF00 琥珀
+      C_BRONZE=$'\033[38;5;173m'  # #CD7F32 古铜
+      C_BLUE=$'\033[1;38;5;45m'    # #00d7ff 品牌蓝加粗：深色终端下必须看得清
+      ;;
+    *)
+      C_GOLD=$'\033[33m'
+      C_AMBER=$'\033[33m'
+      C_BRONZE=$'\033[33m'
+      C_BLUE=$'\033[34m'
+      ;;
+  esac
+else
+  C_RST=''; C_B=''; C_DIM=''; C_OK=''; C_WARN=''; C_ERR=''
+  C_GOLD=''; C_AMBER=''; C_BRONZE=''; C_BLUE=''
+fi
+
+# 统一结果符号：颜色启用时带色，否则退成纯字符（管道日志依然可读）
+if [ -n "$C_OK" ]; then
+  S_OK="${C_OK}✓${C_RST}"
+  S_ERR="${C_ERR}✗${C_RST}"
+  S_WARN="${C_WARN}!${C_RST}"
+else
+  S_OK="✓"; S_ERR="✗"; S_WARN="!"
+fi
+# ---------- 工具目录：配置/缓存/临时文件全部集中在这一个目录 ----------
+# 通过软链（~/bin/vf）调用时 $0 是软链路径，必须解析到真实文件，
+# 否则 BASE 会算成 ~/bin，数据又散出去了。
+_vf_self="${BASH_SOURCE[0]:-$0}"
+while [ -L "$_vf_self" ]; do
+  _vf_dir=$(cd -P "$(dirname "$_vf_self")" && pwd)
+  _vf_link=$(readlink "$_vf_self")
+  case "$_vf_link" in
+    /*) _vf_self="$_vf_link" ;;
+    *)  _vf_self="$_vf_dir/$_vf_link" ;;
+  esac
+done
+BASE=$(cd -P "$(dirname "$_vf_self")" && pwd)
+
+# 默认全在工具目录；测试或多套配置时可用 VF_CONF / VF_CACHE 覆盖
+CACHE="${VF_CACHE:-$BASE/cache}"
+CONF="${VF_CONF:-$BASE/config}"
+mkdir -p "$CACHE" 2>/dev/null
+
+# ---------- 中断清理（便携：Ctrl-C / 崩溃也不留残余）----------
+VF_OUT=""; VF_TMPS=""
+QDIR_NAME="_quarantine"   # 隔离目录：英文名，避免 locale 影响 find 匹配与 NTFS 转换      # VF_TMPS 用换行分隔（路径可能含空格）
+VF_FFPID=""                # 正在跑的 ffmpeg，中断时要一起杀掉
+# 临时文件也放工具目录内，不用系统 /tmp、也不用 per-user Darwin 目录：
+# 中断后残留的垃圾跟着工具目录走，整个目录删掉就彻底干净。
+VF_TMPDIR="$BASE/tmp"
+mkdir -p "$VF_TMPDIR" 2>/dev/null
+VF_TMPDIR="${VF_TMPDIR%/}"
+
+vf_cleanup() {
+  local t
+  if [ -n "${VF_TMPS:-}" ]; then
+    while IFS= read -r t; do
+      [ -n "$t" ] && [ -f "$t" ] && rm -f "$t" 2>/dev/null
+    done <<EOF
+$VF_TMPS
+EOF
+  fi
+  [ -n "${VF_OUT:-}" ] && rm -f "$VF_OUT"/.tmp-$$-* 2>/dev/null
+  return 0
+}
+
+# Ctrl-C：先杀 ffmpeg（否则它继续往已删的临时文件写），再清理，最后真的退出。
+# 只清理不退出 → 批处理"看起来中断了其实还在跑"，且 tmp 被删后 mv 失败会造出假成功。
+vf_on_signal() {
+  trap '' INT TERM
+  [ -n "${VF_FFPID:-}" ] && kill -TERM "$VF_FFPID" 2>/dev/null
+  sleep 1
+  vf_cleanup
+  VF_FFPID=""
+  echo
+  echo "  ${S_WARN} 已中断：未完成的文件没有产物，源文件保持原样"
+  exit 130
+}
+
+trap vf_cleanup EXIT
+trap vf_on_signal INT TERM
+
+# ---------- 状态 ----------
+DIR=""; DEPTH="1"; STATUSES="REINDEX,EXT"; ACTION="rename"; AFTER="keep"   # rename = 智能：后缀不对就改后缀，索引坏了才重封装   # 新人默认保留源文件；已有配置里写了 move 的会被覆盖
+CHECK_DECODE="0"; OUTDIR=""; LOGPATH=""; REPORTDIR=""
+FASTSTART="0"    # 1=把索引前置（仅网络/投屏需要，会多写一遍整文件）
+RENAME_MODE="keep"; REGEX_EXPR=""; TEMPLATE="{name}"; SUGGEST_PATTERNS=""
+REPORT=""
+# shellcheck disable=SC1090  # CONF 路径是运行时决定的
+[ -f "$CONF" ] && . "$CONF" 2>/dev/null
+# DIR 是否来自上次配置（用于界面提示「上次使用」）
+# DIR 是否来自配置文件已不再需要区分（历史上用于界面提示，已废弃）
+
+# 片段列表含中文，用 base64 存取，避免引号/转义丢失
+if [ -n "${SUGGEST_PATTERNS_B64:-}" ]; then
+  SUGGEST_PATTERNS=$(printf '%s' "$SUGGEST_PATTERNS_B64" | base64 -D 2>/dev/null \
+                     || printf '%s' "$SUGGEST_PATTERNS_B64" | base64 -d 2>/dev/null)
+fi
+
+save_conf() {
+  { printf 'DIR=%q\n' "$DIR"; printf 'DEPTH=%q\n' "$DEPTH"
+    printf 'STATUSES=%q\n' "$STATUSES"; printf 'ACTION=%q\n' "$ACTION"
+    printf 'AFTER=%q\n' "$AFTER"; printf 'CHECK_DECODE=%q\n' "$CHECK_DECODE"
+    printf 'OUTDIR=%q\n' "$OUTDIR"; printf 'LOGPATH=%q\n' "$LOGPATH"
+    printf 'REPORTDIR=%q\n' "$REPORTDIR"; printf 'FASTSTART=%q\n' "$FASTSTART"
+    printf 'RENAME_MODE=%q\n' "$RENAME_MODE"
+    printf 'REGEX_EXPR=%q\n' "$REGEX_EXPR"; printf 'TEMPLATE=%q\n' "$TEMPLATE"
+    printf 'SUGGEST_PATTERNS_B64=%s\n' "$(printf '%s' "$SUGGEST_PATTERNS" | base64 | tr -d '\n')"
+    printf 'LANG_UI=%q\n' "${LANG_UI:-zh}"
+  } > "$CONF"
+}
+
+slug() { printf '%s' "$1" | md5 2>/dev/null | cut -c1-12; }
+# 中文正则要用 UTF-8 locale，否则 macOS sed 报 illegal byte sequence
+SED_LC="C"
+locale -a 2>/dev/null | grep -qi '^en_US\.UTF-8$' && SED_LC="en_US.UTF-8"
+report_path()   { [ -n "$DIR" ] && REPORT="${REPORTDIR:-$CACHE}/scan-$(slug "$DIR").tsv"; }
+plan_path()     { printf '%s/plan-%s.tsv' "${REPORTDIR:-$CACHE}" "$(slug "$DIR")"; }
+renamelog_path(){ printf '%s/rename-%s.log' "${REPORTDIR:-$CACHE}" "$(slug "$DIR")"; }
+out_path()      { printf '%s' "${OUTDIR:-$DIR/_reindexed}"; }
+# 取某个路径所在盘的可用空间（KB）。路径不存在时往上找到存在的父目录
+# 把 DEPTH 数字翻成人话：界面上一律不出现「递归」这种词
+depth_label() {
+  case "${DEPTH:-1}" in
+    0) printf '只看当前文件夹' ;;
+    1) printf '含 1 层子文件夹' ;;
+    9) printf '一直往下，最多 9 层' ;;
+    *) printf '含 %s 层子文件夹' "$DEPTH" ;;
+  esac
+}
+
+disk_free_kb() {
+  local p="$1"
+  while [ -n "$p" ] && [ ! -e "$p" ]; do p=$(dirname "$p"); [ "$p" = "/" ] && break; done
+  df -k "$p" 2>/dev/null | awk 'NR==2{print $4}'
+}
+# 交互选择：有 fzf 就用方向键+搜索，没有/非交互终端则退回数字输入
+# 用法：ui_pick "提示" "选项1" "选项2" ...
+# 结果：PICK_IDX（从 0 开始）；用户取消返回 1
+# 菜单重绘前清屏：只清可视区（滚上去还能看历史），非 TTY 不清，免得污染管道输出
+ui_clear() {
+  if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then printf '\033[H\033[2J'; fi
+  return 0
+}
+
+ui_pick() {
+  local prompt="$1"; shift
+  local -a items=("$@")
+  local n=${#items[@]} i it v
+  PICK_IDX=-1
+  [ "$n" -eq 0 ] && return 1
+
+  if [ -t 0 ] && [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ] && command -v fzf >/dev/null 2>&1; then
+    local sel
+    # 列头不作为 --header 的第二行（高度不够会被 fzf 裁掉），
+    # 而是塞进输入的第一行、用 --header-lines=1 声明成表头——
+    # 它跟着列表一起渲染，永远看得见，也不参与选择
+    local _hl=0
+    [ -n "${UI_COLHEAD:-}" ] && _hl=1
+    # 重新弹出时把光标放回上次那一行，否则每切一次勾选就弹回第一项
+    local _posbind="" _pos="${UI_POS:-}"
+    [ -n "$_pos" ] && { [ "$_hl" = "1" ] && _pos=$((_pos+1)); _posbind="--bind=start:pos($_pos)"; }
+    sel=$(
+      {
+        [ "$_hl" = "1" ] && printf '%s\n' "$UI_COLHEAD"
+        printf '%s\n' "${items[@]}"
+      } | fzf --height=60% --reverse --no-info --cycle \
+            --header-first --header-lines="$_hl" $_posbind \
+            --prompt="  搜索 ❯ " --pointer="${UI_POINTER:-▶}" --marker='✓' \
+            --header="${prompt} · ↑↓ 选择 · Enter 确认 · Esc 返回"
+    ) || return 1
+    i=0
+    for it in "${items[@]}"; do
+      if [ "$it" = "$sel" ]; then PICK_IDX=$i; return 0; fi
+      i=$((i+1))
+    done
+    return 1
+  fi
+
+  # 回退：手打编号
+  echo "  ${prompt}"
+  [ -n "${UI_COLHEAD:-}" ] && printf '       %s\n' "$UI_COLHEAD"
+  i=0
+  for it in "${items[@]}"; do printf '    %d) %s\n' "$((i+1))" "$it"; i=$((i+1)); done
+  read -r -p "  选择 [1-${n}]: " v || return 1
+  case "$v" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$v" -ge 1 ] && [ "$v" -le "$n" ] || return 1
+  PICK_IDX=$((v-1))
+  return 0
+}
+# 勾选式多选（全工具统一样式）：
+#   每项前固定 [ ] / [✓]，选中一项＝切换，光标停在原地不动
+#   倒数第二项是「完成」，最后一项是「返回」
+# 用法：ui_check "标题" "项1" "项2" ...
+# 结果：CHECK_IDX —— 勾中项的 0-based 索引；返回 1 表示取消
+ui_check() {
+  local prompt="$1"; shift
+  local -a items=("$@")
+  local n=${#items[@]} i idx nsel rc=0 sel
+  CHECK_IDX=()
+  [ "$n" -eq 0 ] && return 1
+
+  # TTY + fzf：勾选不走「退出 fzf 再重启」那一套（那会闪），
+  # 而是用 fzf 的 reload()——按 Enter 只在原地重载列表，fzf 进程不退出，
+  # 所以光标不跳、屏幕不闪。状态存在文件里，由两个小脚本读写。
+  if [ -t 0 ] && [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ] && command -v fzf >/dev/null 2>&1; then
+    local d="$VF_TMPDIR/vfchk.$$.$RANDOM"
+    mkdir -p "$d" || return 1
+    VF_TMPS="${VF_TMPS:+$VF_TMPS
+}$d"
+
+    : > "$d/marks"; : > "$d/list"; : > "$d/preview"
+    for i in "${!items[@]}"; do printf '%s\n' "${items[$i]}" >> "$d/list"; done
+    # 调用方可以用 CHECK_PREVIEW 提供「光标停在这一项时显示什么」
+    local -a prevargs=()
+    if [ -n "${CHECK_PREVIEW+x}" ] && [ "${#CHECK_PREVIEW[@]}" -gt 0 ]; then
+      for i in "${!items[@]}"; do printf '%s\n' "${CHECK_PREVIEW[$i]:-}" >> "$d/preview"; done
+      prevargs=(--preview "echo {3}" --preview-window "down,3,wrap")
+    fi
+
+    cat > "$d/render.sh" <<'EOS'
+#!/bin/bash
+d="$(dirname "$0")"
+mk=""
+[ -f "$d/marks" ] && mk=$(tr '\n' ' ' < "$d/marks" 2>/dev/null)
+pvs=()
+if [ -s "$d/preview" ]; then
+  while IFS= read -r _x || [ -n "$_x" ]; do pvs[${#pvs[@]}]="$_x"; done < "$d/preview"
+fi
+i=0
+while IFS= read -r l || [ -n "$l" ]; do
+  case " $mk " in *" $i "*) c='[✓]' ;; *) c='[ ]' ;; esac
+  printf '%s\t%s %s\t%s\n' "$i" "$c" "$l" "${pvs[$i]:-}"
+  i=$((i+1))
+done < "$d/list"
+EOS
+    cat > "$d/toggle.sh" <<'EOS'
+#!/bin/bash
+d="$(dirname "$0")"; k="$1"
+if grep -qx "$k" "$d/marks" 2>/dev/null; then
+  grep -vx "$k" "$d/marks" > "$d/m.n"; mv "$d/m.n" "$d/marks"
+else
+  printf '%s\n' "$k" >> "$d/marks"
+fi
+EOS
+    chmod +x "$d/render.sh" "$d/toggle.sh"
+
+    local ttl="${prompt} · Tab 勾选 · Enter 确认 · Esc 返回 · 直接打字即搜索"
+    # Space＝勾选/取消（原地 reload，不退出、不闪、光标不跳）
+    # Enter＝确认（没勾任何项就提示，留在菜单里）
+    # Esc＝返回
+    while :; do
+      sel=$(bash "$d/render.sh" | fzf --height=60% --reverse --no-info --cycle \
+              --delimiter='\t' --with-nth=2 --pointer=' ' --marker=' ' \
+              --header="$ttl" \
+              --bind "tab:execute-silent(bash $d/toggle.sh {1})+reload(bash $d/render.sh)" \
+              --bind "space:transform:if [ -n {q} ]; then echo 'put( )'; else echo 'execute-silent(bash $d/toggle.sh {1})+reload(bash $d/render.sh)'; fi" \
+              --bind "enter:accept" ${prevargs[@]+"${prevargs[@]}"}) || { rm -rf "$d"; return 1; }
+
+      nsel=$(wc -l < "$d/marks" | tr -d ' ')
+      if [ "${nsel:-0}" -eq 0 ]; then
+        echo "  还没勾任何项——按 Space 勾选，勾上会变成 [✓]。"
+        pause_
+        continue
+      fi
+      CHECK_IDX=()
+      while IFS= read -r idx; do
+        case "$idx" in ''|*[!0-9]*) continue ;; esac
+        CHECK_IDX+=("$idx")
+      done < "$d/marks"
+      rm -rf "$d"
+      return 0
+    done
+  fi
+
+  # 非交互回退（管道 / CI）：编号输入，行为与原来一致
+  local -a disp=() line
+  nsel=0
+  for i in "${!items[@]}"; do disp+=("[ ] ${items[$i]}"); done
+  echo "  ${prompt}（可多选：空格或逗号分隔，如 1 3 5；直接回车＝返回）"
+  i=0
+  for line in "${disp[@]}"; do printf '    %d) %s\n' "$((i+1))" "$line"; i=$((i+1)); done
+  local v
+  read -r -p "  选择: " v || return 1
+  for v in $(printf '%s' "$v" | tr ',' ' '); do
+    case "$v" in ''|*[!0-9]*) continue ;; esac
+    [ "$v" -ge 1 ] && [ "$v" -le "$n" ] && CHECK_IDX+=("$((v-1))")
+  done
+  [ "${#CHECK_IDX[@]}" -gt 0 ] || return 2
+  return 0
+}
+# KB → 人看的单位（<1GB 用 MB，>=1GB 用 GB）
+fmt_kb() { awk -v k="${1:-0}" 'BEGIN{ if (k>=1048576) printf "%.1f GB", k/1048576; else printf "%.0f MB", k/1024 }'; }
+# 状态是否在「要处理的范围」里
+has_st() { case ",${STATUSES}," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+mk()     { if has_st "$1"; then printf '✔'; else printf ' '; fi; }
+proc_log_path() {
+  if [ -n "$LOGPATH" ]; then printf '%s' "$LOGPATH"
+  else printf '%s/_reindexed.log' "$(out_path)"; fi
+}
+recent_file()   { printf '%s/recent.txt' "$CACHE"; }
+
+# 分隔线跟随终端宽度，窄终端不外溢（上限 58，下限 20）
+hr() {
+  local w="${COLUMNS:-58}"
+  case "$w" in ''|*[!0-9]*) w=58 ;; esac
+  [ "$w" -gt 58 ] && w=58
+  [ "$w" -lt 20 ] && w=20
+  printf '%*s\n' "$w" '' | tr ' ' '─'
+}
+pause_() {
+  # 交互终端下回车或 Esc 都放行（Esc 是「跳过」的肌肉记忆）；
+  # 非交互环境保持读一整行，免得打乱管道喂进来的输入
+  if [ -t 0 ]; then
+    printf '  按回车或 Esc 继续…'
+    local _k=""
+    IFS= read -rsn1 _k || true
+    [ "$_k" = $'\e' ] && { IFS= read -rsn2 -t 0 _ 2>/dev/null || true; }
+    printf '\n'
+  else
+    read -r -p "  按回车继续…" _ || true
+  fi
+}
+
+# ============================================================
+# i18n（只翻「给人看的」文案）
+# 铁律 0：机器解析的行永不翻译（日志 TAG|src|dst、扫描 TSV 是隐式 schema）
+# 铁律 1：逻辑标识（status 值 / 配置值 / 目录名 / 变量名）永远英文
+# 铁律 2：语言只走自建变量，绝不 export LANG/LC_ALL（会破坏 SED_LC 的中文正则）
+# ============================================================
+VF_LANG="zh"          # 运行时界面语言：zh|en
+VF_LANG_CLI=""        # 命令行 --lang，优先级最高，绝不回写配置
+I18N_KEYS="status_OK status_REINDEX status_EXT status_BADDECODE status_BROKEN hint_OK hint_REINDEX hint_EXT hint_BADDECODE hint_BROKEN action_remux action_rename after_keep after_delete after_move rename_keep rename_suggest rename_regex rename_template"
+
+# shellcheck disable=SC2034
+# 上面一行关掉「未使用变量」：整张表由 ui_t "$key" 动态引用，静态分析看不到
+i18n_zh() {
+  M_status_OK='正常'
+  M_status_REINDEX='无索引/碎片化'
+  M_status_EXT='后缀不符'
+  M_status_BADDECODE='解码报错'
+  M_status_BROKEN='文件头损坏'
+  M_hint_OK='不用动'
+  M_hint_REINDEX='可重封装'
+  M_hint_EXT='可改名或重封装'
+  M_hint_BADDECODE='需先开解码检查才准'
+  M_hint_BROKEN='基本修不了，只能隔离'
+  M_action_remux='一律重封装（格式不变）'
+  M_action_rename='智能（后缀不对就改后缀）'
+  M_after_keep='保留源文件'
+  M_after_delete='删除源文件'
+  M_after_move="移到 ${QDIR_NAME}/"
+  M_rename_keep='不改名'
+  M_rename_suggest='按建议删片段'
+  M_rename_regex='正则'
+  M_rename_template='模板'
+}
+
+# shellcheck disable=SC2034
+i18n_en() {
+  M_status_OK='OK'
+  M_status_REINDEX='No index / fragmented'
+  M_status_EXT='Extension mismatch'
+  M_status_BADDECODE='Decode error'
+  M_status_BROKEN='Broken header'
+  M_hint_OK='nothing to do'
+  M_hint_REINDEX='remux fixes it'
+  M_hint_EXT='rename or remux'
+  M_hint_BADDECODE='enable decode check'
+  M_hint_BROKEN='usually unrepairable'
+  M_action_remux='Always remux (keep container)'
+  M_action_rename='Smart (fix extension in place)'
+  M_after_keep='Keep source files'
+  M_after_delete='Delete source files'
+  M_after_move="Move to ${QDIR_NAME}/"
+  M_rename_keep='No rename'
+  M_rename_suggest='Strip by suggestion'
+  M_rename_regex='Regex'
+  M_rename_template='Template'
+}
+
+i18n_load() {
+  case "${VF_LANG:-zh}" in
+    en) i18n_en ;;
+    *)  i18n_zh ;;
+  esac
+}
+
+# ui_t <key> → 当前语言的文案；缺失/空值时回退成 ⟦key⟧（可见的 bug 标记，不是静默空白）
+ui_t() {
+  local _k="M_$1" _v=""
+  eval "_v=\${$_k:-}"
+  if [ -z "$_v" ]; then printf '⟦%s⟧' "$1"; else printf '%s' "$_v"; fi
+}
+
+# en_US.UTF-8 / zh_CN / en-US → en|zh；不认识返回空
+norm_lang() {
+  local v="${1:-}"
+  v="${v%%.*}"; v="${v%%_*}"; v="${v%%-*}"
+  case "$v" in zh|en) printf '%s' "$v" ;; *) printf '' ;; esac
+}
+
+# 优先级：--lang > LANG_UI(配置) > LC_ALL > LC_MESSAGES > LANG > zh
+resolve_lang() {
+  local cand
+  for cand in "${VF_LANG_CLI:-}" "${LANG_UI:-}" "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+    [ -n "$cand" ] || continue
+    case "$(norm_lang "$cand")" in
+      zh|en) VF_LANG="$(norm_lang "$cand")"; return 0 ;;
+    esac
+  done
+  if [ -n "${VF_LANG_CLI:-}" ]; then
+    echo "  ${S_WARN} 不支持的界面语言：${VF_LANG_CLI}（只支持 zh / en），已用中文" >&2
+  fi
+  VF_LANG="zh"
+}
+
+# 自检：改文案/加语言后跑一次，确保没有缺失、空值、制表符、换行、重复文案
+selftest() {
+  local rc=0 lang k v seen
+  for lang in zh en; do
+    VF_LANG="$lang"; i18n_load
+    seen=""
+    for k in $I18N_KEYS; do
+      eval "v=\${M_$k:-}"
+      if [ -z "$v" ]; then echo "  [x] [$lang] 缺少或为空：$k"; rc=1; continue; fi
+      case "$v" in
+        *$'\t'*) echo "  [x] [$lang] 含制表符：$k"; rc=1 ;;
+      esac
+      if [ "$(printf '%s' "$v" | wc -l | tr -d ' ')" != "0" ]; then
+        echo "  [x] [$lang] 含换行：$k"; rc=1
+      fi
+      case "$seen" in
+        *"|$v|"*) echo "  [x] [$lang] 文案重复（ui_pick 会选错项）：$k = $v"; rc=1 ;;
+      esac
+      seen="$seen|$v|"
+      if [ "$lang" = "en" ]; then
+        [ "${#v}" -gt 28 ] && echo "  [!] [en] 偏长（${#v} 字符）：$k"
+      fi
+    done
+  done
+  VF_LANG="zh"; i18n_load
+  if [ "$rc" = "0" ]; then
+    echo "[ok] i18n 自检通过：2 种语言 x $(printf '%s\n' $I18N_KEYS | wc -l | tr -d ' ') 个 key"
+  else
+    echo "[fail] i18n 自检发现上述问题"
+  fi
+  return "$rc"
+}
+
+# 4 个标签函数只负责查表；查不到时 ui_t 会显示 ⟦key⟧，不会静默空白
+# 注意：返回值仅供显示，不得参与字符串比较/分支判断（否则翻译会破坏逻辑）
+# 长路径只留「盘名/…/末级」，避免整行顶到屏幕外看不出处理的是哪个目录
+short_dir() {
+  local p="$1"
+  [ "${#p}" -le 40 ] && { printf '%s' "$p"; return 0; }
+  local vol="" tail="${p##*/}"
+  case "$p" in
+    /Volumes/*) vol="${p#/Volumes/}"; vol="${vol%%/*}" ;;
+  esac
+  if [ -n "$vol" ] && [ "$vol" != "$tail" ]; then
+    printf '%s/…/%s' "$vol" "$tail"
+  else
+    printf '…/%s' "$tail"
+  fi
+}
+
+# 文件名太长就把中间省略，保留头、尾和扩展名。
+# 批量走一次 python（逐个调用会把列表渲染拖慢）。
+# 用法：printf '%s\n' "${names[@]}" | shorten_names [宽度]
+shorten_names() {
+  python3 -c '
+import sys, unicodedata
+def w(s): return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+mx = int(sys.argv[1])
+for line in sys.stdin.read().split("\n"):
+    if not line: continue
+    if w(line) <= mx:
+        print(line); continue
+    stem, dot, ext = line.rpartition(".")
+    if not dot: stem, ext = line, ""
+    tail_n = max(6, mx // 4)
+    t, tw = "", 0
+    for ch in reversed(stem):
+        if tw + w(ch) > tail_n: break
+        t = ch + t; tw += w(ch)
+    room = mx - tw - 1 - (w(ext) + 1 if ext else 0)
+    h, hw = "", 0
+    for ch in stem:
+        if hw + w(ch) > room: break
+        h += ch; hw += w(ch)
+    print(h + "…" + t + ("." + ext if ext else ""))
+' "${1:-46}"
+}
+
+status_label() { ui_t "status_$1"; }
+action_label() { ui_t "action_$ACTION"; }
+after_label()  { ui_t "after_$AFTER"; }
+rename_label() { ui_t "rename_$RENAME_MODE"; }
+# 菜单右列只有窄窄一条，用短标签；完整说法留给设置页
+action_short() { case "$ACTION" in remux) printf '一律重封装';; *) printf '智能';; esac; }
+after_short() { case "$AFTER" in delete) printf '删除';; move) printf '移到隔离区';; *) printf '保留';; esac; }
+onoff() { if [ "${1:-0}" = "1" ]; then printf '开'; else printf '关'; fi; }
+# 状态集合压缩成右列放得下的短词
+# 单状态短名：进度行/窄位置用，不超过 3 个汉字
+status_short() {
+  case "$1" in
+    OK)        printf '正常' ;;
+    REINDEX)   printf '无索引' ;;
+    EXT)       printf '后缀' ;;
+    BADDECODE) printf '解码' ;;
+    BROKEN)    printf '文件头' ;;
+    *)         printf '%s' "$1" ;;
+  esac
+}
+
+statuses_short() {
+  local out="" k
+  for k in REINDEX EXT BADDECODE BROKEN; do
+    case ",${STATUSES}," in *",$k,"*)
+      case "$k" in
+        REINDEX)   out="${out:+$out,}无索引" ;;
+        EXT)       out="${out:+$out,}后缀" ;;
+        BADDECODE) out="${out:+$out,}解码" ;;
+        BROKEN)    out="${out:+$out,}文件头" ;;
+      esac ;;
+    esac
+  done
+  printf '%s' "${out:-无}"
+}
+rename_short() { case "$RENAME_MODE" in keep) printf '不改名';; regex) printf '正则';; template) printf '模板';; *) printf '按建议';; esac; }
+
+# 两列排版：左边菜单项，右边当前值。
+# 中文占 2 列、ASCII 占 1 列，bash 的 ${#} 只数个数，所以交给 python 按东亚宽度算。
+# 一次调用处理整批，不要每项起一次 python。
+two_col() {
+  python3 -c '
+import sys, unicodedata
+def w(s):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+for ln in sys.stdin.read().rstrip("\n").split("\n"):
+    left, _, right = ln.partition("\t")
+    print(left + " " * max(1, 24 - w(left)) + right if right else left)
+'
+}
+
+# ============================================================
+# 基础
+# ============================================================
+fmt_time() {
+  local s="$1"
+  case "$s" in ''|*[!0-9.]*) printf -- '--:--:--'; return ;; esac
+  s=${s%.*}; [ -z "$s" ] && { printf -- '--:--:--'; return; }
+  printf '%d:%02d:%02d' $((s/3600)) $((s%3600/60)) $((s%60))
+}
+
+# 秒数 → 12s / 1m23s / 1h02m
+fmt_dur() {
+  local s="${1:-0}"; s=${s%.*}
+  case "$s" in ''|*[!0-9]*) printf '--'; return ;; esac
+  if [ "$s" -lt 60 ]; then printf '%ds' "$s"
+  elif [ "$s" -lt 3600 ]; then printf '%dm%02ds' $((s/60)) $((s%60))
+  else printf '%dh%02dm' $((s/3600)) $((s%3600/60)); fi
+}
+
+# 字节 → 1.2 GB / 340 MB / 12 KB
+fmt_bytes() {
+  local b="${1:-0}"
+  case "$b" in ''|*[!0-9]*) printf '0 B'; return ;; esac
+  if [ "$b" -ge 1073741824 ]; then awk -v x="$b" 'BEGIN{printf "%.1f GB", x/1073741824}'
+  elif [ "$b" -ge 1048576 ]; then awk -v x="$b" 'BEGIN{printf "%.0f MB", x/1048576}'
+  elif [ "$b" -ge 1024 ]; then awk -v x="$b" 'BEGIN{printf "%.0f KB", x/1024}'
+  else printf '%d B' "$b"; fi
+}
+
+LAST_PCT="-1"
+draw_bar() {
+  local cur="$1" total="$2" elapsed="$3" width=28 pct filled bar eta pct_i
+  pct=$(awk -v c="$cur" -v t="$total" 'BEGIN{ if(t<=0){printf "0.0"} else {p=100*c/t; if(p>100)p=100; printf "%.1f", p} }')
+  pct_i=$(awk -v p="$pct" 'BEGIN{printf "%d", p}')
+  if [ ! -t 1 ]; then
+    if [ $((pct_i/10)) -gt $((LAST_PCT<0 ? -1 : LAST_PCT/10)) ]; then
+      if [ "$pct_i" -ge 100 ]; then
+        printf '      100%%  完成  视频 %s  用时 %s\n' "$(fmt_time "$total")" "$(fmt_dur "$elapsed")"
+      else
+        printf '      %3d%%  %s / %s\n' "$pct_i" "$(fmt_time "$cur")" "$(fmt_time "$total")"
+      fi
+      LAST_PCT=$pct_i
+    fi; return
+  fi
+  filled=$(awk -v p="$pct" -v w="$width" 'BEGIN{printf "%d", p*w/100}')
+  bar=$(printf '%*s' "$filled" '' | tr ' ' '#'); bar="$bar$(printf '%*s' $((width-filled)) '' | tr ' ' '-')"
+  # 到 100% 时 cur 必然等于 total，再显示两个相同时间像个 bug：
+  # 改成「视频总长 + 实际耗时」，进度结束后的这一行才有信息量
+  if [ "$pct_i" -ge 100 ]; then
+    printf '\r  [%s] %5s%%  完成  视频 %s  用时 %s  ' "$bar" "$pct" "$(fmt_time "$total")" "$(fmt_dur "$elapsed")"
+    return
+  fi
+  if [ "$pct_i" -le 0 ]; then eta="--:--:--"
+  else eta=$(fmt_time "$(awk -v e="$elapsed" -v p="$pct" 'BEGIN{printf "%d", e*100/p - e}')"); fi
+  printf '\r  [%s] %5s%%  %s / %s  剩 %s  ' "$bar" "$pct" "$(fmt_time "$cur")" "$(fmt_time "$total")" "$eta"
+}
+
+sniff_kind() {
+  python3 - "$1" <<'PY'
+import sys, struct
+
+def classify(f, total):
+    """按顶层 box 链判断，只读 box 头 + seek。
+    不能只读固定大小的头/尾：moov 可以在文件末尾，大小随视频时长增长
+    （实测 2h54m 的片子 moov 有 13.5MB，尾读 4MB 就看不到 'moov' 四个字节）。"""
+    pos = 0
+    seen = set()
+    for _ in range(256):
+        if pos >= total:
+            break
+        f.seek(pos)
+        hdr = f.read(8)
+        if len(hdr) < 8:
+            break
+        size = struct.unpack('>I', hdr[:4])[0]
+        typ = hdr[4:8]
+        seen.add(typ)
+        # 先找 moof：碎片化 fMP4 也有 moov（空 moov + mvex），
+        # 一遇到 moov 就返回会把它误判成普通 mp4
+        if typ == b'moof':
+            return 'mp4_frag'
+        if typ == b'moov':
+            pass  # 不返回，继续找 moof
+        if size == 1:                    # 64 位长度
+            ext = f.read(8)
+            if len(ext) < 8:
+                break
+            size = struct.unpack('>Q', ext)[0]
+        elif size == 0:                  # 延伸到文件尾
+            break
+        if size < 8:
+            break
+        pos += size
+    return 'mp4' if b'moov' in seen else 'nomoov'
+
+try:
+    with open(sys.argv[1], 'rb') as f:
+        h = f.read(4096)
+        f.seek(0, 2); total = f.tell()
+        if len(h) < 16:
+            print("unknown"); sys.exit(0)
+        if h[0:4] == b'RIFF' and h[8:12] == b'AVI ': print("avi"); sys.exit(0)
+        if h[0:4] == b'\x1a\x45\xdf\xa3': print("mkv"); sys.exit(0)
+        if h[0:3] == b'FLV': print("flv"); sys.exit(0)
+        if h[0:4] == b'\x30\x26\xb2\x75': print("wmv"); sys.exit(0)
+        if h[4:8] == b'ftyp':
+            print(classify(f, total)); sys.exit(0)
+        if h[4:8] == b'moof':
+            print("noinit"); sys.exit(0)        # 直接从分片开始 = 缺 init 段
+        if h[0:1] == b'\x47' and total > 193:
+            f.seek(188); b1 = f.read(1)
+            f.seek(192); b2 = f.read(1)
+            if b1 == b'\x47' or b2 == b'\x47':
+                print("ts"); sys.exit(0)
+except Exception:
+    print("unknown"); sys.exit(0)
+print("unknown")
+PY
+}
+
+# 批量判定容器类型：一次 python 处理整个列表。
+# 单个文件起一次 python 要 22ms 启动开销，1000 个文件白等 22 秒。
+# stdin: NUL 分隔路径；stdout: 每行一个 kind，顺序与输入严格对应。
+sniff_kind_batch() {
+  python3 -c '
+import sys, struct
+
+def classify(f, total):
+    pos = 0
+    seen = set()
+    for _ in range(256):
+        if pos >= total:
+            break
+        f.seek(pos)
+        hdr = f.read(8)
+        if len(hdr) < 8:
+            break
+        size = struct.unpack(">I", hdr[:4])[0]
+        typ = hdr[4:8]
+        seen.add(typ)
+        if typ == b"moof":
+            return "mp4_frag"
+        if size == 1:
+            ext = f.read(8)
+            if len(ext) < 8:
+                break
+            size = struct.unpack(">Q", ext)[0]
+        elif size == 0:
+            break
+        if size < 8:
+            break
+        pos += size
+    return "mp4" if b"moov" in seen else "nomoov"
+
+def kind_of(path):
+    try:
+        with open(path, "rb") as f:
+            h = f.read(4096)
+            f.seek(0, 2)
+            total = f.tell()
+            if len(h) < 16:
+                return "unknown"
+            if h[0:4] == b"RIFF" and h[8:12] == b"AVI ":
+                return "avi"
+            if h[0:4] == b"\x1a\x45\xdf\xa3":
+                return "mkv"
+            if h[0:3] == b"FLV":
+                return "flv"
+            if h[0:4] == b"\x30\x26\xb2\x75":
+                return "wmv"
+            if h[4:8] == b"ftyp":
+                return classify(f, total)
+            if h[4:8] == b"moof":
+                return "noinit"
+            if h[0:1] == b"\x47" and total > 193:
+                f.seek(188); b1 = f.read(1)
+                f.seek(192); b2 = f.read(1)
+                if b1 == b"\x47" or b2 == b"\x47":
+                    return "ts"
+    except Exception:
+        return "unknown"
+    return "unknown"
+
+for raw in sys.stdin.buffer.read().split(b"\0"):
+    if not raw:
+        continue
+    print(kind_of(raw.decode("utf-8", "surrogateescape")))
+'
+}
+
+scan_one() {
+  local f="$1" kind="${2:-}" ext err
+  [ -n "$kind" ] || kind=$(sniff_kind "$f")
+  ext="${f##*.}"; ext=$(printf '%s' "$ext" | tr 'A-Z' 'a-z')
+  case "$kind" in
+    noinit)   printf 'BROKEN|缺 init 段（可借头修复，见脚本头 TODO）'; return ;;
+    nomoov)   printf 'BROKEN|缺 moov（拷贝中断/未写完）'; return ;;
+    mp4_frag) printf 'REINDEX|无索引/碎片化'; return ;;
+    unknown)
+      if ! ffprobe -v error -show_entries format=format_name -of csv=p=0 "$f" 2>/dev/null | grep -q .; then
+        printf 'BROKEN|文件头无法解析'; return
+      fi
+      kind="mp4" ;;
+  esac
+  if [ "$CHECK_DECODE" = "1" ]; then
+    err=$(ffmpeg -nostdin -v error -t 30 -i "$f" -f null - 2>&1 | head -3)
+    [ -n "$err" ] && { printf 'BADDECODE|前30秒解码报错'; return; }
+  fi
+  if [ -n "$kind" ] && [ "$kind" != "$ext" ]; then
+    case "$ext" in m4v|mov) [ "$kind" = "mp4" ] && { printf 'OK|-'; return; } ;; esac
+    printf 'EXT|后缀 .%s 实际 %s' "$ext" "$kind"
+  else printf 'OK|-'; fi
+}
+
+# 校验产物（三态）：0=完整  2=部分恢复（产物比源声明的短，但能解码）  1=失败
+# 只分「成败」会把「下到一半的源」产出的可用文件判失败删掉，而那正是最该救的
+verify() {
+  local a b dd err seg o1 o2
+  # 源和产物的时长各要一次 ffprobe，两边互不依赖——并行跑省一半等待
+  o1=$(mktemp "$VF_TMPDIR/vf.XXXXXX") || return 1
+  o2=$(mktemp "$VF_TMPDIR/vf.XXXXXX") || { rm -f "$o1"; return 1; }
+  ffprobe -v error -show_entries format=duration -of csv=p=0 "$1" > "$o1" 2>/dev/null &
+  local p1=$!
+  ffprobe -v error -show_entries format=duration -of csv=p=0 "$2" > "$o2" 2>/dev/null &
+  local p2=$!
+  wait "$p1" "$p2" 2>/dev/null || true
+  a=$(<"$o1"); b=$(<"$o2")
+  rm -f "$o1" "$o2"
+  [ -n "$a" ] && [ -n "$b" ] || return 1
+  # 解码抽检只取前面一段（最多 10 秒、且不超过产物的 90%）。
+  # 截断源的产物末尾必有残缺帧，读到底就报错——那不代表前面不能播。
+  seg=$(awk -v y="$b" 'BEGIN{s=y*0.9; if(s>10)s=10; printf "%.2f", s}')
+  case "$seg" in ''|0|0.00) return 1 ;; esac
+  err=$(ffmpeg -nostdin -v error -t "$seg" -i "$2" -f null - 2>&1 | head -5)
+  [ -z "$err" ] || return 1
+  dd=$(awk -v x="$a" -v y="$b" 'BEGIN{d=x-y; if(d<0)d=-d; if(d<3) print 0; else if(y>0) print 2; else print 1}')
+  return "$dd"
+}
+
+collect_files() {
+  local out maxd; out=$(mktemp "$VF_TMPDIR/vf.XXXXXX")
+  # 建不出临时文件时 find 的重定向会失败，结果静默变成「0 个文件」——先挡住并说明原因
+  if [ -z "$out" ] || [ ! -f "$out" ]; then
+    echo "[错误] 临时文件创建失败：${VF_TMPDIR:-${TMPDIR:-/tmp}}" >&2
+    return 1
+  fi
+  # find 的 maxdepth 是「从起点往下几层」：0=只有起点本身（扫不到文件），所以要 +1
+  maxd=$(( ${2:-0} + 1 ))
+  find "$1" -maxdepth "$maxd" -type f \
+    \( -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.avi' -o -iname '*.mkv' \
+       -o -iname '*.mov' -o -iname '*.flv' -o -iname '*.wmv' -o -iname '*.ts' \) \
+    ! -path "*/_reindexed/*" ! -path "*/_quarantine/*" ! -path "*/_问题文件/*" ! -path "*/_originals/*" \
+    ! -name '.tmp-*' -print0 > "$out"
+  printf '%s' "$out"
+}
+
+# ============================================================
+# 扫描
+# ============================================================
+engine_scan() {
+  local list f res status reason k=0 n_ok=0 n_re=0 n_ext=0 n_dec=0 n_broken=0 n_weird=0 total st cnt
+  report_path
+  if ! list=$(collect_files "$DIR" "$DEPTH"); then
+    echo "扫描中止：临时文件创建不出来。清一下临时目录，或把 TMPDIR 指到可写位置"
+    return 1
+  fi
+  total=$(tr -cd '\0' < "$list" | wc -c | tr -d ' ')
+  mkdir -p "$(dirname "$REPORT")" 2>/dev/null
+  : > "$REPORT"
+  echo "目录: $(short_dir "$DIR")"
+  echo "候选文件: ${total} 个（$(depth_label)）"
+  if [ "$total" = "0" ]; then rm -f "$list"; return 1; fi
+  echo; echo "========== 扫描（只读，不改文件） =========="
+  # 先一次性读完所有文件的容器类型（1 次 python），再逐文件分类。
+  # python 挂掉也不影响正确性：kinds 为空时 scan_one 会回退到单文件 sniff_kind。
+  local kinds_file; kinds_file=$(mktemp "$VF_TMPDIR/kinds.XXXXXX") || kinds_file=""
+  if [ -n "$kinds_file" ]; then
+    sniff_kind_batch < "$list" > "$kinds_file" 2>/dev/null || : > "$kinds_file"
+    exec 3< "$kinds_file"
+  fi
+  while IFS= read -r -d '' f; do
+    # 先取类型再判跳过，保证两个流的行序始终对齐
+    local kind_hint=""
+    [ -n "$kinds_file" ] && { IFS= read -r kind_hint <&3 || kind_hint=""; }
+    # 文件名含换行/制表符会把 TSV 报告拆行（后续永远对不上），跳过并明确告知
+    case "$f" in
+      *$'\n'*|*$'\t'*)
+        n_weird=$((n_weird+1)); printf '  %s 跳过（文件名含换行/制表符）: %s\n' "$S_WARN" "$f"; continue ;;
+    esac
+    k=$((k+1)); res=$(scan_one "$f" "$kind_hint")
+    status="${res%%|*}"; reason="${res#*|}"
+    printf '%s\t%s\t%s\n' "$status" "$reason" "$f" >> "$REPORT"
+    case "$status" in
+      OK) n_ok=$((n_ok+1)) ;; REINDEX) n_re=$((n_re+1)) ;; EXT) n_ext=$((n_ext+1)) ;;
+      BADDECODE) n_dec=$((n_dec+1)) ;; BROKEN) n_broken=$((n_broken+1)) ;;
+    esac
+    if [ -t 1 ]; then
+      printf '\r  [%d/%d] %3d%%  %-9s %-46.46s' "$k" "$total" $((k*100/total)) "$(status_short "$status")" "$(basename "$f")"
+    else
+      { [ $((k % 10)) = 0 ] || [ "$k" = "$total" ]; } && printf '  [%d/%d] %s\n' "$k" "$total" "$(basename "$f")"
+    fi
+  done < "$list"
+  [ -n "$kinds_file" ] && { exec 3<&-; rm -f "$kinds_file"; }
+  [ -t 1 ] && printf '\n'
+  rm -f "$list"
+  echo; echo "扫描结果："
+  # 零值不显示；状态名用界面词（不甩 REINDEX / EXT 这种内部码）
+  local _c _n
+  for st in OK REINDEX EXT BADDECODE BROKEN; do
+    case "$st" in
+      OK)        _c=$n_ok ;;
+      REINDEX)   _c=$n_re ;;
+      EXT)       _c=$n_ext ;;
+      BADDECODE) _c=$n_dec ;;
+      BROKEN)    _c=$n_broken ;;
+    esac
+    [ "${_c:-0}" -gt 0 ] || continue
+    _n=$(printf '%s' "$(status_label "$st")" | awk '{print length($0)}')
+    printf '  %-18s %3d 个   %s\n' "$(status_label "$st")" "$_c" "$(ui_t "hint_$st")"
+  done
+  [ "${n_ok:-0}${n_re:-0}${n_ext:-0}${n_dec:-0}${n_broken:-0}" = "00000" ] && echo "  （没有扫描到可处理的文件）"
+  if [ "$n_weird" -gt 0 ]; then
+    echo
+    echo "  ${S_WARN} ${n_weird} 个文件名含换行/制表符，已跳过（报告格式装不下这种名字）"
+    echo "     建议先把这些文件的换行去掉，再重新扫描"
+  fi
+  echo
+  for st in BROKEN BADDECODE EXT REINDEX; do
+    cnt=$(grep -ac "^$st" "$REPORT" 2>/dev/null); cnt=${cnt:-0}
+    [ "$cnt" = "0" ] && continue
+    echo "$(status_label "$st")（${cnt} 个）："
+    # 一行一个：文件名 — 原因。不带目录（目录已经在上面说过了），太长的名字中间省略
+    grep -a "^$st" "$REPORT" | head -8 | python3 -c '
+import sys, unicodedata
+def w(s):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+def short(s, mx=42):
+    if w(s) <= mx: return s
+    while w(s) > mx - 1 and len(s) > 1: s = s[:-1]
+    return s + "…"
+for line in sys.stdin:
+    f = line.rstrip().split(chr(9))
+    if len(f) < 3: continue
+    name = short(f[2].rsplit("/", 1)[-1])
+    reason = f[1] if len(f) > 1 and f[1] not in ("-", "") else ""
+    print("  · " + name + ("  — " + reason if reason else ""))
+'
+    [ "$cnt" -gt 8 ] && echo "  …还有 $((cnt-8)) 个"
+    echo
+  done
+  echo "报告: $(short_dir "$REPORT")"
+}
+
+# ============================================================
+# 处理
+# ============================================================
+PROG=""; TMPERR=""
+remux_mp4() {
+  local mf=""
+  [ "$FASTSTART" = "1" ] && mf="+faststart"
+  if [ -n "$mf" ]; then
+    ffmpeg -nostdin -hide_banner -loglevel error -progress "$PROG" -nostats -y -i "$1" \
+      -map 0:v? -map 0:a? -map 0:s? -c copy -movflags "$mf" "$2" 2>"$TMPERR"
+  else
+    ffmpeg -nostdin -hide_banner -loglevel error -progress "$PROG" -nostats -y -i "$1" \
+      -map 0:v? -map 0:a? -map 0:s? -c copy "$2" 2>"$TMPERR"
+  fi
+}
+remux_mkv() { ffmpeg -nostdin -hide_banner -loglevel error -progress "$PROG" -nostats -y -i "$1" \
+  -map 0:v? -map 0:a? -map 0:s? -c copy -f matroska "$2" 2>"$TMPERR"; }
+
+# 处理完的源文件怎么处置。$2=日志路径（engine_process 里是 local）  $3=1 成功 / 0 失败
+# delete 只在成功时删：失败的文件必须留下，否则"修不好"就变成"彻底没了"
+after_handle() {
+  local src="$1" lg="${2:-}" okflag="${3:-1}" qdir base dst k
+  case "$AFTER" in
+    keep) : ;;
+    delete)
+      if [ "$okflag" = "1" ]; then
+        rm -f "$src" && echo "    已删除源文件"
+      else
+        echo "    失败：源文件保留（不删）"
+      fi
+      ;;
+    move)
+      qdir="$DIR/$QDIR_NAME"
+      if ! mkdir -p "$qdir" 2>/dev/null; then
+        echo "    ${S_WARN} 建不了 ${qdir}（只读/无权限），源文件留在原地"; return 0
+      fi
+      base=$(basename "$src"); dst="$qdir/$base"; k=2
+      while [ -e "$dst" ]; do          # 隔离目录里已有同名 → 加序号，绝不覆盖
+        case "$base" in
+          *.*) dst="$qdir/${base%.*}-$k.${base##*.}" ;;
+          *)   dst="$qdir/$base-$k" ;;
+        esac
+        k=$((k+1))
+      done
+      if mv -f "$src" "$dst" 2>/dev/null; then
+        echo "    源文件已移到 $QDIR_NAME/$(basename "$dst")"
+        [ -n "$lg" ] && echo "MOVE|$src|$dst" >> "$lg"
+      else
+        echo "    ${S_WARN} 移动失败（只读/无权限），源文件留在原地"
+      fi
+      ;;
+  esac
+}
+
+remux_tracked() {
+  local src="$1" dst="$2" mode="$3" dur pid rc us cur start elapsed=0
+  dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$src" 2>/dev/null); dur=${dur:-0}
+  LAST_PCT="-1"; : > "$PROG"
+  if [ "$mode" = "mkv" ]; then remux_mkv "$src" "$dst" & else remux_mp4 "$src" "$dst" & fi
+  pid=$!; VF_FFPID=$pid; start=$(date +%s)
+  while kill -0 "$pid" 2>/dev/null; do
+    us=$(grep -a 'out_time_us=' "$PROG" 2>/dev/null | tail -1 | cut -d= -f2)
+    [ -z "$us" ] && us=$(grep -a 'out_time_ms=' "$PROG" 2>/dev/null | tail -1 | cut -d= -f2)
+    [ -z "$us" ] && us=0
+    cur=$(awk -v u="$us" 'BEGIN{printf "%.1f", u/1000000}')
+    elapsed=$(( $(date +%s) - start ))
+    draw_bar "$cur" "$dur" "$elapsed"; sleep 1
+  done
+  wait "$pid"; rc=$?; VF_FFPID=""
+  [ "$rc" = "0" ] && [ "$dur" != "0" ] && draw_bar "$dur" "$dur" "$elapsed"
+  [ -t 1 ] && printf '\n'
+  return "$rc"
+}
+
+engine_process() {
+  local out plist log i=0 ok=0 fail=0 skip=0 skip_exists=0 coll=0 partial=0 proc_cnt=0 need_bytes=0 avail_kb f base name szh tmp tmp2 kindnow extnow target k fsz avail_now vrc=1 vrc2=1 srcd="" outd="" cand="" ssz=0 csz=0 pct=0 prev="" t0=0 out_bytes=0 elapsed=0 outkind="" outkind2=""
+  report_path
+  [ -s "$REPORT" ] || { echo "先扫描（菜单 2）"; return; }
+  out=$(out_path); log=$(proc_log_path)
+  [ -n "$LOGPATH" ] && mkdir -p "$(dirname "$log")" 2>/dev/null
+  if ! mkdir -p "$out" 2>/dev/null || ! touch "$out/.w" 2>/dev/null; then
+    echo "[中止] 输出目录写不了：$out"
+    echo "  可能原因与对策："
+    echo "  1) 这块盘是只读挂载  → 换输出到本地盘（设置 → 5 路径设置），或把盘挂成读写"
+    echo "  2) 目标盘已满/无写权限 → 清理空间或换目录"
+    echo "  该位置当前可用：$(df -h "$(dirname "$out")" 2>/dev/null | awk 'NR==2{print $4}')"
+    return; fi
+  rm -f "$out/.w"
+
+  plist=$(mktemp "$VF_TMPDIR/vf.XXXXXX"); VF_TMPS="${VF_TMPS:+$VF_TMPS
+}$plist"
+  if [ -n "${PICKLIST:-}" ] && [ -s "$PICKLIST" ]; then
+    cp "$PICKLIST" "$plist"          # 手动挑的文件
+  else
+    # 用 awk 精确匹配第 1 列（不用前缀正则，避免状态名互为前缀时串类）
+    awk -F'\t' -v s="${SCOPE_STATUSES:-$STATUSES}" \
+      'BEGIN{n=split(s,a,","); for(i=1;i<=n;i++) w[a[i]]=1} w[$1]{print $3}' "$REPORT" > "$plist"
+  fi
+  proc_cnt=$(wc -l < "$plist" | tr -d ' ')
+  [ "$proc_cnt" = "0" ] && { echo "所选范围内没有需要处理的文件。"; rm -f "$plist"; return; }
+
+  # 报告可能过期（文件被改名/删除后路径失效），先筛一遍
+  local missing=0 valid
+  valid=$(mktemp "$VF_TMPDIR/vf.XXXXXX"); VF_TMPS="${VF_TMPS:+$VF_TMPS
+}$valid"
+  while IFS= read -r f; do
+    if [ -f "$f" ]; then printf '%s\n' "$f" >> "$valid"; else missing=$((missing+1)); fi
+  done < "$plist"
+  if [ "$missing" -gt 0 ]; then
+    echo "  ${S_WARN} ${missing} 个路径已失效（报告过期：文件可能被改名或删除），这些会跳过"
+    echo "     建议退回菜单 2 重新扫描，报告才准确"
+  fi
+  mv -f "$valid" "$plist"
+  proc_cnt=$(wc -l < "$plist" | tr -d ' ')
+  [ "$proc_cnt" = "0" ] && { echo "没有可处理的文件（路径全部失效，请重新扫描）"; rm -f "$plist"; return; }
+
+  while IFS= read -r f; do
+    need_bytes=$((need_bytes + $(stat -f %z "$f" 2>/dev/null || echo 0)))
+  done < "$plist"
+  avail_kb=$(disk_free_kb "$out")
+  [ -z "$avail_kb" ] && avail_kb=0
+  echo "待处理 ${proc_cnt} 个，约 $((need_bytes/1024/1024)) MB"
+  echo "输出位置：$out"
+  echo "该位置可用：$(fmt_kb "$avail_kb")"
+  if [ "$need_bytes" -gt $((avail_kb*1024*95/100)) ]; then
+    echo
+    echo "[中止] 输出盘空间不够"
+    echo "  需要约 $(fmt_kb $((need_bytes/1024))) ，可用 $(fmt_kb "$avail_kb")"
+    echo "  差约 $(fmt_kb $(( (need_bytes/1024) - avail_kb > 0 ? (need_bytes/1024) - avail_kb : 0 )))"
+    echo "  对策：换输出目录（设置 → 5 路径设置），或先清出空间后再跑"
+    rm -f "$plist"; return
+  fi
+
+  PROG=$(mktemp "$VF_TMPDIR/vf.XXXXXX"); TMPERR=$(mktemp "$VF_TMPDIR/vf.XXXXXX")
+  VF_TMPS="${VF_TMPS:+$VF_TMPS
+}$PROG
+$TMPERR"; VF_OUT="$out"
+  # 临时目录不可写时 -progress 重定向会失败，每个文件都会被误判失败——先挡住
+  if [ -z "$PROG" ] || [ ! -f "$PROG" ] || [ -z "$TMPERR" ] || [ ! -f "$TMPERR" ]; then
+    echo "[中止] 临时目录不可写：${VF_TMPDIR:-$TMPDIR}"
+    echo "  腾出空间，或把 TMPDIR 指到可写目录后重试"
+    rm -f "$plist"; return
+  fi
+  echo; echo "========== 处理 =========="
+  t0=$(date +%s)
+  while IFS= read -r f; do
+    i=$((i+1))
+    base=$(basename "$f"); name="${base%.*}"; szh=$(du -h "$f" 2>/dev/null | cut -f1)
+    # 判重：先查日志里这个源有没有成功记录、且产物还在 —— 产物在就跳过，
+    # 不管它叫不叫默认名（否则日志记的 -2/-3 产物会被当成新文件重做一份）
+    if [ -f "$log" ]; then
+      prev=$(grep -F "|$f|" "$log" 2>/dev/null \
+             | grep -E '^(OK|OK-MKV|OK-PARTIAL|OK-PARTIAL-MKV)\|' | head -1 | awk -F'|' '{print $3}')
+      if [ -n "${prev:-}" ] && [ -f "$prev" ]; then
+        printf '[%d/%d] %-56.56s 已处理过，跳过\n' "$i" "$proc_cnt" "$base"
+        skip_exists=$((skip_exists+1)); continue
+      fi
+    fi
+    # 输出名被占（别的目录的同名文件，或残留的旧产物）
+    if [ -s "$out/$name.mp4" ] || [ -s "$out/$name.mkv" ]; then
+      # 兜底：日志被清理过、查不到记录，但产物大小和源高度吻合 → 判定就是它，跳过
+      cand="$out/$name.mp4"; [ -s "$cand" ] || cand="$out/$name.mkv"
+      ssz=$(stat -f %z "$f" 2>/dev/null || echo 0)
+      csz=$(stat -f %z "$cand" 2>/dev/null || echo 0)
+      if [ "${ssz:-0}" -gt 0 ] && [ "${csz:-0}" -gt 0 ]; then
+        pct=$(( csz * 100 / ssz ))
+        if [ "$pct" -ge 95 ] && [ "$pct" -le 102 ]; then
+          printf '[%d/%d] %-56.56s 已有产物且大小吻合，跳过\n' "$i" "$proc_cnt" "$base"
+          skip_exists=$((skip_exists+1)); continue
+        fi
+      fi
+      k=2
+      while [ -s "$out/${name}-${k}.mp4" ] || [ -s "$out/${name}-${k}.mkv" ]; do k=$((k+1)); done
+      echo "    输出重名（别的目录有同名文件），改存为 ${name}-${k}"
+      name="${name}-${k}"; coll=$((coll+1))
+    fi
+
+    # 逐个文件前再看一眼空间，避免写到一半才崩
+    fsz=$(stat -f %z "$f" 2>/dev/null || echo 0)
+    avail_now=$(df -k "$out" 2>/dev/null | awk 'NR==2{print $4}')
+    if [ -n "$avail_now" ] && [ "$fsz" -gt $((avail_now * 1024)) ]; then
+      echo
+      echo "[停止] 输出盘只剩 $((avail_now/1024)) MB，不够写下一个文件（约需 $((fsz/1024/1024)) MB）"
+      echo "  已完成的 ${ok} 个是好的；腾出空间后重跑会自动跳过已做的。"
+      break
+    fi
+    printf '\n[%d/%d] %s  (%s)\n' "$i" "$proc_cnt" "$base" "$szh"
+
+    # 这两种状态重封装注定白跑：
+    #   缺 moov → ffmpeg 连容器都打不开（0.03 秒报 moov atom not found）
+    #   编码报错 → -c copy 只是原样搬家，坏帧还是坏帧，还得白读整个文件
+    # 「一律重封装」模式下仍按用户意愿硬试，智能模式直接说清楚。
+    if [ "$ACTION" != "remux" ]; then
+      st_hint=$(awk -F'\t' -v p="$f" '$3==p{print $1; exit}' "$REPORT" 2>/dev/null)
+      case "$st_hint" in
+        BROKEN)
+          echo "    ${S_ERR} 缺索引（moov），ffmpeg 打不开，救不回来"
+          echo "FAIL|$f|缺索引无法读取" >> "$log"; fail=$((fail+1)); continue ;;
+        BADDECODE)
+          echo "    ${S_ERR} 编码数据损坏，重封装只是原样搬家——要重编码才能修（画质会降），本工具不做"
+          echo "FAIL|$f|编码损坏需重编码" >> "$log"; fail=$((fail+1)); continue ;;
+      esac
+    fi
+
+    if [ "$ACTION" = "rename" ]; then
+      kindnow=$(sniff_kind "$f"); extnow="${base##*.}"; extnow=$(printf '%s' "$extnow" | tr 'A-Z' 'a-z')
+      if [ -n "$kindnow" ] && [ "$kindnow" != "$extnow" ] && [ "$kindnow" != "mp4_frag" ] && [ "$kindnow" != "noinit" ]; then
+        target="${f%.*}.$kindnow"
+        if [ -e "$target" ]; then echo "    目标已存在，跳过"; skip=$((skip+1)); continue; fi
+        if mv "$f" "$target" 2>/dev/null; then
+          out_bytes=$((out_bytes + $(stat -f %z "$target" 2>/dev/null || echo 0)))
+          echo "    ${S_OK} 已改名 → $(basename "$target")"; echo "RENAME|$f|$target" >> "$log"; ok=$((ok+1)); continue
+        else
+          echo "    ${S_ERR} 改名失败（目录不可写？）"; echo "FAIL|$f|改名失败" >> "$log"; fail=$((fail+1)); continue
+        fi
+      fi
+      echo "    不是后缀问题，改为重封装 ..."
+    fi
+
+    # 输出容器始终跟着源的实际格式走（看容器结构，不看扩展名）。
+    # 重封装的意义是重建索引，不是转格式：mp4 源出 mp4，其它出 mkv——
+    # mkv 是最宽容的容器，ASS 字幕、多音轨都装得下，硬转 mp4 会丢轨甚至失败。
+    case "$(sniff_kind "$f")" in
+      mp4|mp4_frag) outkind="mp4" ;;
+      *)            outkind="mkv" ;;
+    esac
+    echo "    → 重封装为 ${outkind}（保持原格式）..."
+    tmp="$out/.tmp-$$-$i.${outkind}"
+    vrc=1
+    if remux_tracked "$f" "$tmp" "$outkind"; then
+      verify "$f" "$tmp"; vrc=$?
+    fi
+    if [ "$vrc" = "0" ] || [ "$vrc" = "2" ]; then
+      if mv -f "$tmp" "$out/$name.$outkind" 2>/dev/null; then
+        if [ "$vrc" = "2" ]; then
+          srcd=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f" 2>/dev/null)
+          outd=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out/$name.$outkind" 2>/dev/null)
+          printf '    %s 部分恢复  %s（源声明 %s 秒，实际可读 %s 秒）\n' \
+            "$S_WARN" "$(du -h "$out/$name.$outkind" 2>/dev/null | cut -f1)" "${srcd:-?}" "${outd:-?}"
+          echo "OK-PARTIAL|$f|$out/$name.$outkind" >> "$log"; partial=$((partial+1))
+        else
+          printf '    %s 成功  %s\n' "$S_OK" "$(du -h "$out/$name.$outkind" 2>/dev/null | cut -f1)"
+          echo "OK|$f|$out/$name.$outkind" >> "$log"
+        fi
+        out_bytes=$((out_bytes + $(stat -f %z "$out/$name.$outkind" 2>/dev/null || echo 0)))
+        ok=$((ok+1))
+        [ "$AFTER" != "keep" ] && after_handle "$f" "$log" 1
+      else
+        echo "    ${S_ERR} 产物落位失败（输出盘写不进去 / 盘被拔了？）"
+        rm -f "$tmp"
+        echo "FAIL|$f|产物落位失败" >> "$log"; fail=$((fail+1))
+        [ "$AFTER" != "keep" ] && after_handle "$f" "$log" 0
+      fi
+    else
+      if [ -s "$tmp" ]; then echo "    ${outkind} 产出但校验没过（前 30 秒解不开，或输出时长为 0）"
+      else echo "    ${outkind} 没产出文件（源内容可能损坏）"; fi
+      [ -s "$TMPERR" ] && tail -1 "$TMPERR" | sed 's/^/      原因: /'
+      # 换另一个容器再试一次：mp4 装不下的轨（ASS 字幕等）在 mkv 里通常没问题
+      if [ "$outkind" = "mp4" ]; then outkind2="mkv"; else outkind2="mp4"; fi
+      rm -f "$tmp"; echo "    改试 ${outkind2} ..."
+      tmp2="$out/.tmp-$$-$i.${outkind2}"
+      vrc2=1
+      if remux_tracked "$f" "$tmp2" "$outkind2"; then
+        verify "$f" "$tmp2"; vrc2=$?
+      fi
+      if [ "$vrc2" = "0" ] || [ "$vrc2" = "2" ]; then
+        if mv -f "$tmp2" "$out/$name.$outkind2" 2>/dev/null; then
+          if [ "$vrc2" = "2" ]; then
+            srcd=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f" 2>/dev/null)
+            outd=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out/$name.$outkind2" 2>/dev/null)
+            printf '    %s 部分恢复(存为 %s)  %s（源声明 %s 秒，实际可读 %s 秒）\n' \
+              "$S_WARN" "$outkind2" "$(du -h "$out/$name.$outkind2" 2>/dev/null | cut -f1)" "${srcd:-?}" "${outd:-?}"
+            echo "OK-PARTIAL-$outkind2|$f|$out/$name.$outkind2" >> "$log"; partial=$((partial+1))
+          else
+            printf '    %s 成功(存为 %s)  %s\n' "$S_OK" "$outkind2" "$(du -h "$out/$name.$outkind2" 2>/dev/null | cut -f1)"
+            echo "OK-$outkind2|$f|$out/$name.$outkind2" >> "$log"
+          fi
+          out_bytes=$((out_bytes + $(stat -f %z "$out/$name.$outkind2" 2>/dev/null || echo 0)))
+          ok=$((ok+1))
+          [ "$AFTER" != "keep" ] && after_handle "$f" "$log" 1
+        else
+          echo "    ${S_ERR} 产物落位失败（输出盘写不进去 / 盘被拔了？）"
+          rm -f "$tmp2"
+          echo "FAIL|$f|产物落位失败" >> "$log"; fail=$((fail+1))
+          [ "$AFTER" != "keep" ] && after_handle "$f" "$log" 0
+        fi
+      else
+        [ -s "$TMPERR" ] && sed 's/^/      ffmpeg: /' "$TMPERR" | head -3
+        rm -f "$tmp2"; echo "    ${S_ERR} 失败"; echo "FAIL|$f|$outkind 与 $outkind2 都失败" >> "$log"; fail=$((fail+1))
+        [ "$AFTER" != "keep" ] && after_handle "$f" "$log" 0
+      fi
+    fi
+  done < "$plist"
+  rm -f "$plist" "$PROG" "$TMPERR"
+  [ -n "${PICKLIST:-}" ] && rm -f "$PICKLIST"
+  # ---- 本次处理统计 ----
+  elapsed=$(( $(date +%s) - t0 ))
+  local done_n per_s rate_s
+  done_n=$((ok + fail))
+  echo
+  hr
+  echo "  本次处理"
+  if [ "$done_n" -gt 0 ]; then
+    printf '    处理    %d 个（源 %s）\n' "$done_n" "$(fmt_bytes "$need_bytes")"
+  else
+    printf '    处理    0 个\n'
+  fi
+  if [ "$ok" -gt 0 ]; then
+    if [ "${partial:-0}" -gt 0 ]; then
+      printf '    成功    %d 个（其中部分恢复 %d）\n' "$ok" "$partial"
+    else
+      printf '    成功    %d 个\n' "$ok"
+    fi
+  fi
+  [ "$fail" -gt 0 ] && printf '    失败    %d 个\n' "$fail"
+  [ "${skip_exists:-0}" -gt 0 ] && printf '    跳过    %d 个（已做过）\n' "$skip_exists"
+  [ "${coll:-0}" -gt 0 ] && printf '    重名    %d 个（改存 -2/-3）\n' "$coll"
+  [ "${skip:-0}" -gt 0 ] && printf '    其他    %d 个（未处理）\n' "$skip"
+  if [ "$done_n" -gt 0 ] && [ "$elapsed" -gt 0 ]; then
+    per_s=$((elapsed / done_n)); [ "$per_s" -le 0 ] && per_s=1
+    rate_s=$((need_bytes / elapsed))
+    printf '    用时    %s（%s/个，%s/s）\n' "$(fmt_dur "$elapsed")" "$(fmt_dur "$per_s")" "$(fmt_bytes "$rate_s")"
+  elif [ "$elapsed" -gt 0 ]; then
+    printf '    用时    %s\n' "$(fmt_dur "$elapsed")"
+  fi
+  [ "$out_bytes" -gt 0 ] && printf '    成品    %s → %s/\n' "$(fmt_bytes "$out_bytes")" "$(basename "$out")"
+  [ "$AFTER" = "move" ] && [ "$done_n" -gt 0 ] && printf '    源文件  → %s/\n' "$QDIR_NAME"
+  hr
+  [ -t 0 ] && { printf '\n  按回车回到菜单 '; read -r _ || true; }
+  [ -s "$log" ] && echo "日志: $(short_dir "$log")"
+  if [ "${fail:-0}" -gt 0 ] && [ -s "$log" ]; then
+    echo; echo "  失败的（菜单 7 可以重试）："
+    grep -a '^FAIL' "$log" | tail -n "$fail" | awk -F'|' '{n=$2; sub(/.*\//,"",n); print "    ✗ " n}'
+  fi
+}
+
+# ============================================================
+# 批量重命名
+# ============================================================
+suggest_patterns() {
+  VF_STRIPLIST="$BASE/striplist.txt" python3 - "$DIR" "$DEPTH" <<'PY'
+import os, re, sys, collections
+root, depth = sys.argv[1], int(sys.argv[2])
+EXT = ('.mp4','.m4v','.avi','.mkv','.mov','.flv','.wmv','.ts')
+names = []
+for dirpath, dirnames, filenames in os.walk(root):
+    rel = os.path.relpath(dirpath, root)
+    lvl = 0 if rel == '.' else rel.count(os.sep) + 1
+    if lvl >= depth: dirnames[:] = []
+    if '_reindexed' in dirnames: dirnames.remove('_reindexed')
+    for fn in filenames:
+        if fn.lower().endswith(EXT): names.append(os.path.splitext(fn)[0])
+# 词表从外部读（用户自己的，不进代码；见 striplist.txt）
+KNOWN = []
+_slp = os.environ.get('VF_STRIPLIST', '')
+if _slp and os.path.exists(_slp):
+    with open(_slp, encoding='utf-8') as _f:
+        KNOWN = [l.strip() for l in _f if l.strip()]',
+         '[未删减泄露]','未经审查泄露','未删减泄露','HD中字','HD完整版']
+cand = collections.Counter()
+for n in names:
+    hit = set(k for k in KNOWN if k in n)
+    m = re.search(r'[_\-]{1,3}[\u4e00-\u9fff\w \[\]()（）,，.、]{8,}$', n)
+    if m: hit.add(m.group(0))
+    for h in hit: cand[h] += 1
+rows = []
+for pat, c in cand.most_common():
+    if c < 2: continue
+    shortened = [n for n in names if pat in n]
+    if not shortened: continue
+    leftover = [n.replace(pat, '') for n in shortened]
+    if all(not x.strip(' _-') for x in leftover): continue
+    rows.append((pat, c))
+# 去掉被更长的候选包含的片段（避免重复删同一段）
+final = []
+for p, c in rows:
+    if any(p != q and p in q and cq >= c for q, cq in rows): continue
+    final.append((p, c))
+rows = final
+print("NONE" if not rows else "\n".join(f"{i}\t{c}\t{p}" for i, (p, c) in enumerate(rows[:25], 1)))
+PY
+}
+
+build_plan() {
+  local mode="$1" plan list n=0 f base stem ext dname date newname pat
+  plan=$(plan_path); : > "$plan"
+  list=$(collect_files "$DIR" "$DEPTH")
+  while IFS= read -r -d '' f; do
+    n=$((n+1))
+    base="${f##*/}"; stem="${base%.*}"; ext="${base##*.}"
+    case "$mode" in
+      regex) newname=$(printf '%s\n' "$stem" | LC_ALL="$SED_LC" sed -E "$REGEX_EXPR" 2>/dev/null) ;;
+      template)
+        # 只有模板要用年份和上级目录名，别让每个文件都白跑一次 stat/dirname
+        date=$(stat -f %Sm -t %Y "$f" 2>/dev/null || echo "")
+        dname="${f%/*}"; dname="${dname##*/}"
+        newname="$TEMPLATE"
+        newname="${newname//\{name\}/$stem}"
+        newname="${newname//\{n\}/$(printf '%03d' "$n")}"
+        newname="${newname//\{nn\}/$(printf '%02d' "$n")}"
+        newname="${newname//\{date\}/$date}"
+        newname="${newname//\{dir\}/$dname}" ;;
+      suggest)
+        newname="$stem"
+        local IFS2="$IFS"; IFS='|'
+        for pat in $SUGGEST_PATTERNS; do
+          [ -n "$pat" ] && newname="${newname//"$pat"/}"
+        done
+        IFS="$IFS2"
+        # 收尾：去掉首尾的 _ - 空格，合并连续下划线（纯 bash，避开 sed 编码坑）
+        local t2
+        while :; do
+          t2="$newname"
+          newname="${newname#"${newname%%[! _-]*}"}"
+          newname="${newname%"${newname##*[! _-]}"}"
+          newname="${newname//__/_}"
+          [ "$t2" = "$newname" ] && break
+        done ;;
+      *) newname="$stem" ;;
+    esac
+    [ -z "$newname" ] && newname="$stem"
+    [ "$newname" != "$stem" ] && printf '%s\t%s/%s.%s\n' "$f" "$(dirname "$f")" "$newname" "$ext" >> "$plan"
+  done < "$list"
+  rm -f "$list"
+  wc -l < "$plan" | tr -d ' '
+}
+
+show_plan() {
+  local plan cnt conflict dup; plan=$(plan_path)
+  [ -s "$plan" ] || { echo "没有需要改名的文件。"; return 1; }
+  cnt=$(wc -l < "$plan" | tr -d ' ')
+  echo; hr; echo " 改名预览（共 ${cnt} 个，显示前 25）"; hr
+  # 紧凑单行：灰色旧名 → 加粗新名。一个文件一行，25 个只占 25 行
+  head -25 "$plan" | awk -F'\t' -v d="$C_DIM" -v b="$C_B" -v r="$C_RST" '{
+    o=$1; n=$2; sub(/.*\//,"",o); sub(/.*\//,"",n)
+    printf "  %s%s%s → %s%s%s\n", d, o, r, b, n, r
+  }'
+  [ "$cnt" -gt 25 ] && echo "  ...还有 $((cnt-25)) 个"
+  conflict=$(cut -f2 "$plan" | while IFS= read -r t; do [ -e "$t" ] && echo x; done | wc -l | tr -d ' ')
+  dup=$(cut -f2 "$plan" | sort | uniq -d | wc -l | tr -d ' ')
+  # 冲突要指到具体文件，只说「N 个会跳过」用户没法判断该怎么办
+  if [ "${conflict:-0}" -gt 0 ]; then
+    echo "  ${S_WARN} ${conflict} 个目标名已存在，执行时会跳过："
+    cut -f2 "$plan" | while IFS= read -r t; do
+      [ -e "$t" ] && printf '      %s\n' "$(basename "$t")"
+    done | head -5
+  fi
+  if [ "${dup:-0}" -gt 0 ]; then
+    echo "  ${S_WARN} ${dup} 个新名字撞车（同一批里重名），执行时会跳过："
+    cut -f2 "$plan" | sort | uniq -d | while IFS= read -r t; do
+      printf '      %s\n' "$(basename "$t")"
+    done | head -5
+  fi
+  hr
+  return 0
+}
+
+apply_plan() {
+  local plan log ok=0 skip=0 old new; plan=$(plan_path); log=$(renamelog_path)
+  : > "$log"
+  while IFS=$'\t' read -r old new; do
+    [ -e "$old" ] || continue
+    if [ -e "$new" ]; then echo "  跳过（重名）: $(basename "$new")"; skip=$((skip+1)); continue; fi
+    if mv "$old" "$new" 2>/dev/null; then printf '%s\t%s\n' "$old" "$new" >> "$log"; ok=$((ok+1))
+    else echo "  失败: $(basename "$old")"; skip=$((skip+1)); fi
+  done < "$plan"
+  echo "改名完成：成功 ${ok}，跳过 ${skip}"
+  echo "日志: ${log}（菜单 6 可撤销）"
+}
+
+# 在编辑器里逐行微调（vidir 的做法）：规则算出来的名字个别不满意，
+# 不必推翻规则重来，直接改右边那一列
+edit_plan() {
+  local plan; plan=$(plan_path)
+  [ -s "$plan" ] || { echo "先生成改名计划（1 / 2 / 3 任选一个）"; return 1; }
+  # 编辑器从 /dev/tty 读写，判断也看它——管道喂输入时 stdin 不是 tty，但 /dev/tty 仍在
+  { : </dev/tty; } 2>/dev/null && { : >/dev/tty; } 2>/dev/null || { echo "需要交互终端才能打开编辑器"; return 1; }
+  local ed="${EDITOR:-${VISUAL:-vi}}"
+  command -v "${ed%% *}" >/dev/null 2>&1 || { echo "${S_ERR} 找不到编辑器：${ed}（可用 EDITOR=vim 指定）"; return 1; }
+  local tmp; tmp=$(mktemp "$VF_TMPDIR/edit.XXXXXX") || return 1
+  # 编辑器里只放文件名——改的是名字，不是路径，看全路径纯属干扰
+  {
+    echo "# 只改 TAB 右边的新名字，左边的原文件名不要动。"
+    echo "# 删掉某一行 = 这个文件不改。改完保存退出即可。"
+    echo "# 分隔符必须是 TAB。"
+    awk -F'\t' '{o=$1; n=$2; sub(/.*\//,"",o); sub(/.*\//,"",n); printf "%s\t%s\n", o, n}' "$plan"
+  } > "$tmp"
+  "$ed" "$tmp" </dev/tty >/dev/tty 2>&1
+
+  local bad=0 line o n full cnt badname
+  badname=""
+  : > "$plan.$$"
+  while IFS= read -r line; do
+    case "$line" in '#'*|'') continue ;; esac
+    case "$line" in *$'\t'*) ;; *) bad=$((bad+1)); continue ;; esac
+    o="${line%%$'\t'*}"; n="${line#*$'\t'}"
+    # 编辑器里是纯文件名，这里按名字找回归属的完整路径
+    full=$(awk -F'\t' -v b="$o" '{p=$1; sub(/.*\//,"",p); if (p==b) print $1}' "$plan")
+    cnt=$(printf '%s\n' "$full" | grep -c . || true)
+    if [ "${cnt:-0}" -eq 1 ]; then
+      printf '%s\t%s\n' "$full" "$(dirname "$full")/$n" >> "$plan.$$"
+    elif [ "${cnt:-0}" -gt 1 ]; then
+      badname="$o"
+      break
+    fi
+  done < "$tmp"
+
+  if [ -n "$badname" ]; then
+    echo "  ${S_ERR} 有多个文件都叫「${badname}」，分不清要改哪个，已放弃，原计划没动"
+    rm -f "$tmp" "$plan.$$"; return 1
+  fi
+  if [ "$bad" -gt 0 ]; then
+    echo "  ${S_ERR} ${bad} 行格式不对（必须是「原文件名 TAB 新名字」），已放弃，原计划没动"
+    rm -f "$tmp" "$plan.$$"; return 1
+  fi
+  [ -s "$plan.$$" ] || { echo "  一行都没留，等于全部不改。已放弃，原计划没动"; rm -f "$tmp" "$plan.$$"; return 1; }
+  mv "$plan.$$" "$plan" || { rm -f "$tmp" "$plan.$$"; return 1; }
+  rm -f "$tmp"
+  echo "  已按你的修改更新计划（$(wc -l < "$plan" | tr -d ' ') 个）"
+  return 0
+}
+
+# 改名流程的公用尾巴：算计划 → 预览 → 确认 → 执行
+# 4 个入口（建议/正则/模板/直接执行）原本各自抄了一遍，逻辑改动要改四处
+rename_flow() {
+  local mode="$1" word="${2:-需要改名}" cnt
+  if [ "${PLAN_EDITED:-0}" = "1" ] && [ -s "$(plan_path)" ]; then
+    cnt=$(wc -l < "$(plan_path)" | tr -d ' ')
+    echo "${word} ${cnt} 个（已按你在编辑器里的修改）"
+  else
+    cnt=$(build_plan "$mode")
+    echo "${word} ${cnt} 个"
+  fi
+  # 确认页给「微调」这一条活路：规则算出来的名字个别不满意时，
+  # 不用退出去重设规则，就地改完再看一遍
+  while true; do
+    show_plan || return 0
+    ui_pick "确认改名" "执行改名" "在编辑器里微调" "取消" || return 0
+    case "$PICK_IDX" in
+      0) apply_plan; return 0 ;;
+      1) if edit_plan; then PLAN_EDITED=1; echo; else :; fi ;;
+      *) echo "  已取消，计划保留着，可以再预览或微调"; return 0 ;;
+    esac
+  done
+}
+
+undo_rename() {
+  local log n old new; log=$(renamelog_path)
+  [ -s "$log" ] || { echo "没有改名记录。"; return; }
+  n=$(wc -l < "$log" | tr -d ' ')
+  echo "上次改名 ${n} 条，逆序恢复中..."
+  tail -r "$log" | while IFS=$'\t' read -r old new; do
+    if [ -e "$new" ] && [ ! -e "$old" ]; then mv "$new" "$old" && echo "  恢复: $(basename "$old")"; fi
+  done
+  : > "$log"; echo "已撤销。"
+}
+
+rename_menu() {
+  [ -n "$DIR" ] || { echo "先选目录"; return; }
+  # 编辑器手改过计划后，别再让 build_plan 按规则重算一遍把它冲掉
+  PLAN_EDITED=0
+  while true; do
+    ui_clear
+    hr
+    # 当前规则放右列，不再单独占一行
+    _cur="$(rename_label)"
+    case "$RENAME_MODE" in
+      suggest)  [ -n "$SUGGEST_PATTERNS" ] && _cur="建议: $SUGGEST_PATTERNS" ;;
+      regex)    [ -n "$REGEX_EXPR" ] && _cur="正则: $REGEX_EXPR" ;;
+      template) _cur="模板: $TEMPLATE" ;;
+    esac
+    _mi=()
+    while IFS= read -r _l || [ -n "$_l" ]; do [ -n "$_l" ] && _mi+=("$_l"); done <<EOF
+$(printf '%s\t%s\n' \
+  "分析原名给建议" "" \
+  "用正则表达式" "" \
+  "用命名模板" "" \
+  "预览改名结果" "" \
+  "执行改名" "$_cur" \
+  "撤销上次改名" "" \
+  "在编辑器里微调" "" \
+  "保留原片名" "" \
+  "返回上级" "" | two_col)
+EOF
+    UI_COLHEAD="$(printf '%s\t%s' '项' '当前规则' | two_col)"
+    ui_pick "批量重命名" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
+    UI_COLHEAD=""
+    c=$((PICK_IDX+1))
+    case "$c" in
+      1)
+        echo; echo "分析文件名中..."
+        local sug; sug=$(suggest_patterns)
+        if [ "$sug" = "NONE" ]; then echo "没找到重复出现的垃圾片段。"; pause_; continue; fi
+        echo; hr; echo " 建议删除的片段"; hr
+        local -a pat_items pat_vals
+        pat_items=(); pat_vals=()
+        while IFS=$'\t' read -r i cnt pat; do
+          [ -n "$pat" ] || continue
+          pat_items+=("$(printf '%-40.40s 命中 %s 个' "$pat" "$cnt")")
+          pat_vals+=("$pat")
+        done <<EOF
+$sug
+EOF
+        ui_check "选要删掉的片段" "${pat_items[@]}" || continue
+        local pats="" k
+        for k in "${CHECK_IDX[@]}"; do
+          pats="${pats:+$pats|}|${pat_vals[$k]}"
+        done
+        pats="${pats#|}"
+        [ -z "$pats" ] && { echo "没选到有效编号"; pause_; continue; }
+        SUGGEST_PATTERNS="$pats"; RENAME_MODE="suggest"; save_conf; PLAN_EDITED=0
+        echo "  要从原名里删掉这 ${#CHECK_IDX[@]} 段："
+        for k in "${CHECK_IDX[@]}"; do
+          echo "    · $(printf '%s' "${pat_vals[$k]}" | cut -c1-40)"
+        done
+        rename_flow suggest "需要改名"
+        pause_ ;;
+      2)
+        echo; echo "输入 sed 正则（作用于不含扩展名的文件名）"
+        echo "  写法: s/要删的片段$//    s/_无字.*//    s/[多个字符]//g"
+        read -r -p "> （直接回车 = 返回上级）" expr || true
+        [ -z "$expr" ] && continue
+        REGEX_EXPR="$expr"; RENAME_MODE="regex"; save_conf; PLAN_EDITED=0
+        rename_flow regex "匹配后需要改名"
+        pause_ ;;
+      3)
+        echo; echo "占位符：{name} 原片名  {n} 001  {nn} 01  {date} 年份  {dir} 上级目录"
+        echo "例：{name}（只清理）  {n}_{name}  {date}_{n}"
+        read -r -p "模板 [当前 ${TEMPLATE}]（直接回车 = 返回上级）: " t || true
+        [ -z "$t" ] && continue
+        TEMPLATE="$t"
+        RENAME_MODE="template"; save_conf; PLAN_EDITED=0
+        rename_flow template "按模板需要改名"
+        pause_ ;;
+      4)
+        [ "$RENAME_MODE" = "keep" ] && { echo "先选 1/2/3 定规则"; pause_; continue; }
+        local cnt
+        if [ "$PLAN_EDITED" = "1" ] && [ -s "$(plan_path)" ]; then
+          cnt=$(wc -l < "$(plan_path)" | tr -d ' '); echo "需要改名 ${cnt} 个（已按你在编辑器里的修改）"
+        else
+          cnt=$(build_plan "$RENAME_MODE"); echo "需要改名 ${cnt} 个"
+        fi
+        show_plan; pause_ ;;
+      5)
+        [ "$RENAME_MODE" = "keep" ] && { echo "当前是不改名模式"; pause_; continue; }
+        rename_flow "$RENAME_MODE" "需要改名"
+        pause_ ;;
+      6) undo_rename; pause_ ;;
+      7) edit_plan && { PLAN_EDITED=1; show_plan; }; pause_ ;;
+      8) RENAME_MODE="keep"; SUGGEST_PATTERNS=""; REGEX_EXPR=""; save_conf
+         echo "已设为不改名"; pause_ ;;
+      9) return ;;
+    esac
+  done
+}
+
+# ============================================================
+# 目录选择
+# ============================================================
+add_recent() {
+  local f tmp; f=$(recent_file); tmp="$f.tmp"
+  { printf '%s\n' "$1"; [ -f "$f" ] && grep -vxF "$1" "$f"; } | head -5 > "$tmp" && mv "$tmp" "$f"
+}
+
+pick_dir() {
+  local f line p
+  f=$(recent_file)
+  # 清掉已经不存在的最近目录
+  if [ -s "$f" ]; then
+    while IFS= read -r line; do [ -d "$line" ] && printf '%s\n' "$line"; done < "$f" > "$f.tmp"
+    mv -f "$f.tmp" "$f" 2>/dev/null
+  fi
+
+  local -a pathes disp
+  pathes=(); disp=()
+  # 两列：左边操作名，右边当前值（跟设置菜单同一套排版）
+  # 「上次使用」放最前（这就是那个让人困惑的来源，现在标出来并可选）
+  if [ -n "${DIR:-}" ] && [ -d "$DIR" ] && [ "$DIR" != "$PWD" ]; then
+    disp+=("$(printf '%s\t%s' '上次使用' "$(short_dir "$DIR")" | two_col)")
+    pathes+=("$DIR")
+  fi
+  disp+=("$(printf '%s\t%s' '当前目录' "$(short_dir "$PWD")" | two_col)")
+  pathes+=("$PWD")
+
+  # 最近目录不再一条条铺在这个菜单里，收进子菜单（否则扫过的盘一多就刷屏）
+  local -a rlines
+  rlines=()
+  if [ -s "$f" ]; then
+    while IFS= read -r line; do
+      [ -d "$line" ] || continue
+      [ "$line" = "${DIR:-}" ] && continue    # 已作为「上次使用」列出
+      [ "$line" = "$PWD" ] && continue
+      rlines+=("$line")
+    done < "$f"
+  fi
+  # 最近目录直接平铺（上限只有 5 条，收子菜单纯属多点一下）
+  if [ "${#rlines[@]}" -gt 0 ]; then
+    local rl
+    for rl in "${rlines[@]}"; do
+      disp+=("$(printf '%s\t%s' '最近' "$(short_dir "$rl")" | two_col)")
+      pathes+=("$rl")
+    done
+  fi
+  disp+=("手动输入 / 拖入路径")
+  pathes+=("")
+  disp+=("返回")
+
+  hr
+  UI_COLHEAD="$(printf '%s\t%s' '项' '当前' | two_col)"
+  ui_pick "选择目录" "${disp[@]}" || { UI_COLHEAD=""; return 1; }
+  UI_COLHEAD=""
+  [ "$PICK_IDX" -ge "${#pathes[@]}" ] && return 1
+  p="${pathes[$PICK_IDX]}"
+
+  if [ -z "$p" ]; then
+    echo "把目录拖进来，或输入路径（Tab 可补全，空格不用自己转义）："
+    read -e -r -p "> " p || return 1
+    p="${p%\"}"; p="${p#\"}"; p="${p%\'}"; p="${p#\'}"
+    p="${p//\\ / }"                     # Finder 拖拽带来的 "\ " 还原成空格
+    # shellcheck disable=SC2088  # 字符串匹配（判断用户是否输入了 ~/），不是让 shell 展开
+    case "$p" in
+      "~") p="$HOME" ;;
+      "~/"*) p="$HOME/${p#\~/}" ;;
+    esac
+    p="${p%/}"
+    [ -z "$p" ] && { echo "输入为空"; return 1; }
+    case "$p" in
+      *'$'*|*'`'*) echo "路径里包含 \$ 或反引号，已拒绝（防止命令执行）"; return 1 ;;
+    esac
+  fi
+
+  [ -d "$p" ] || { echo "不是有效目录: $p"; return 1; }
+  DIR="$p"; add_recent "$DIR"; report_path; save_conf
+  echo "已选: $(short_dir "$DIR")"; return 0
+}
+
+# ---------- 路径设置 ----------
+show_paths() {
+  local out log rep rlog
+  if [ -n "$DIR" ]; then
+    out=$(out_path); log=$(proc_log_path); report_path
+    rep="${REPORT:-（尚未扫描）}"; rlog=$(renamelog_path)
+  else
+    out="（未选目录）"; log="（未选目录）"; rep="${REPORTDIR:-$CACHE}/scan-<目录hash>.tsv"
+    rlog="${REPORTDIR:-$CACHE}/rename-<目录hash>.log"
+  fi
+  echo
+  echo "  输出目录（重封装产物）"
+  echo "    ${out}"
+  echo "  处理日志"
+  echo "    ${log}"
+  echo "  扫描报告"
+  echo "    ${rep}"
+  echo "  改名日志（可撤销记录）"
+  echo "    ${rlog}"
+  echo "  配置文件"
+  echo "    ${CONF}"
+  echo "  缓存目录（最近目录等）"
+  echo "    ${CACHE}"
+}
+
+path_menu() {
+  local c v w
+  while true; do
+    ui_clear
+    hr
+    _mi=()
+    while IFS= read -r _l || [ -n "$_l" ]; do [ -n "$_l" ] && _mi+=("$_l"); done <<EOF
+$(printf '%s\t%s\n' \
+  "输出目录" "$([ -n "$OUTDIR" ] && short_dir "$OUTDIR" || printf '默认')" \
+  "处理日志" "$([ -n "$LOGPATH" ] && printf '%s' "${LOGPATH##*/}" || printf '默认')" \
+  "报告目录" "$([ -n "$REPORTDIR" ] && short_dir "$REPORTDIR" || printf '默认')" \
+  "查看完整路径" "" \
+  "返回上级" "" | two_col)
+EOF
+    UI_COLHEAD="$(printf '%s\t%s' '项' '当前' | two_col)"
+    ui_pick "路径设置" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
+    UI_COLHEAD=""
+    c=$((PICK_IDX+1))
+    case "$c" in
+      1) ui_pick "输出目录" \
+           "默认：<源目录>/_reindexed — 跟源文件同一块盘" \
+           "本机：~/Movies/video-fixed — 快，占内部盘" \
+           "其他路径 — 可把文件夹拖进来" \
+           "不改，返回" || return 0
+         case "$PICK_IDX" in
+           0) OUTDIR=""; save_conf; echo "  已设为默认位置" ;;
+           1) OUTDIR="$HOME/Movies/video-fixed"; save_conf; echo "  已设为 $(short_dir "$OUTDIR")" ;;
+           2) read -e -r -p "  路径（Tab 可补全，也可拖进来）> " w || true
+              w="${w%\"}"; w="${w#\"}"; w="${w//\\ / }"; w="${w%/}"
+              case "$w" in "") ;; *) OUTDIR="$w"; save_conf; echo "  已设为 $(short_dir "$OUTDIR")" ;; esac ;;
+         esac ;;
+      2) echo " 例: ~/Desktop/处理日志.log（目录不存在会自动建）"
+         read -e -r -p "  日志完整路径（Tab 补全）[回车不改，- 恢复默认]: " v || true
+         case "$v" in "") ;; -) LOGPATH="" ;; *) LOGPATH="$v" ;; esac
+         save_conf ;;
+      3) echo " 扫描报告和改名日志都放这个目录"
+         read -e -r -p "  目录（Tab 补全）[回车不改，- 恢复默认]: " v || true
+         case "$v" in "") ;; -) REPORTDIR="" ;; *) REPORTDIR="${v%/}" ;; esac
+         save_conf ;;
+      4) show_paths; pause_ ;;
+      5) return ;;
+    esac
+  done
+}
+
+# ============================================================
+# 设置
+# ============================================================
+settings_menu() {
+  while true; do
+    ui_clear
+    hr
+    _mi=()
+    while IFS= read -r _l || [ -n "$_l" ]; do [ -n "$_l" ] && _mi+=("$_l"); done <<EOF
+$(printf '%s\t%s\n' \
+  "处理哪些状态" "$(statuses_short)" \
+  "处理方式" "$(action_short)" \
+  "源文件去向" "$(after_short)" \
+  "扫描范围" "$(depth_label)" \
+  "路径设置" "" \
+  "解码检查" "$(onoff "$CHECK_DECODE")" \
+  "索引前置" "$(onoff "$FASTSTART")" \
+  "返回上级" "" | two_col)
+EOF
+    UI_COLHEAD="$(printf '%s\t%s' '项' '当前' | two_col)"
+    ui_pick "设置" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
+    UI_COLHEAD=""
+    c=$((PICK_IDX+1))
+    case "$c" in
+      1) local i_st k2; local -a items_st allst_st
+         items_st=(); allst_st=(REINDEX EXT BADDECODE BROKEN)
+         for i_st in "${allst_st[@]}"; do
+           items_st+=("$(status_label "$i_st")")
+         done
+         echo "  当前是：${STATUSES}"
+         # 勾选式，和清理菜单同一套；返回 = 不改
+         ui_check "处理哪些状态" "${items_st[@]}" || { echo "  保持 ${STATUSES}"; continue; }
+         local newv=""
+         for k2 in "${CHECK_IDX[@]}"; do
+           newv="${newv:+$newv,}${allst_st[$k2]}"
+         done
+         local _sl=""
+         for k2 in "${CHECK_IDX[@]}"; do
+           _sl="${_sl:+${_sl}、}$(status_label "${allst_st[$k2]}")"
+         done
+         if [ "$newv" != "$STATUSES" ]; then
+           STATUSES="$newv"; save_conf
+           echo "  要处理这 ${#CHECK_IDX[@]} 类：${_sl}"
+         else
+           echo "  保持 ${STATUSES}（选的还是这 ${#CHECK_IDX[@]} 类）"
+         fi ;;
+      2) ui_pick "处理方式" \
+           "智能（推荐）— 后缀不对就改后缀；索引坏了才重封装" \
+           "一律重封装 — 不管什么状态都重新封装一遍，文件格式不变" \
+           "← 返回" || continue
+         case "$PICK_IDX" in
+           0) ACTION="rename" ;;
+           1) ACTION="remux" ;;
+           *) continue ;;
+         esac
+         save_conf; echo "  已设为 $(action_label)" ;;
+      3) ui_pick "源文件去向" \
+           "留在原地 — 最保守，什么都不动" \
+           "移到 $QDIR_NAME/ — 推荐，主目录只留正常文件" \
+           "删除（要再手敲 DELETE）" \
+           "← 返回" || continue
+         case "$PICK_IDX" in
+           3) continue ;;
+           0) AFTER="keep"; save_conf; echo "  已设为：留在原地" ;;
+           1) AFTER="move"; save_conf; echo "  已设为：移到 $QDIR_NAME/" ;;
+           2) read -r -p "  删了就找不回来。确认请输入 DELETE: " v || true
+              if [ "$v" = "DELETE" ]; then
+                AFTER="delete"; save_conf; echo "  已设为：删除"
+              else
+                echo "  没输入 DELETE，保持 $(after_label)"
+              fi ;;
+         esac ;;
+      4) ui_pick "扫描范围" \
+           "只看当前文件夹 — 不进子文件夹" \
+           "当前文件夹 + 一层子文件夹 — 推荐" \
+           "一直往下翻 — 最多 9 层，文件多时很慢" \
+           "不改，返回" || continue
+         case "$PICK_IDX" in
+           0) DEPTH=0 ;; 1) DEPTH=1 ;; 2) DEPTH=9 ;; *) continue ;;
+         esac
+         save_conf; echo "  已设为：$(depth_label)" ;;
+      5) path_menu ;;
+      6) ui_pick "解码检查" \
+           "关 — 只看文件头，快" \
+           "开（慢，逐个真解码 30 秒）" \
+           "← 返回" || continue
+         case "$PICK_IDX" in
+           0) CHECK_DECODE="0" ;;
+           1) CHECK_DECODE="1" ;;
+           *) continue ;;
+         esac
+         save_conf ;;
+      7) ui_pick "索引前置" \
+           "关 — 本地播放够用，写得更快（推荐）" \
+           "开 — 网页/边下边播才需要，会多写一遍整文件" \
+           "← 返回" || continue
+         case "$PICK_IDX" in
+           0) FASTSTART="0" ;;
+           1) FASTSTART="1" ;;
+           *) continue ;;
+         esac
+         save_conf; echo "  已设为 $([ "$FASTSTART" = "1" ] && echo 开 || echo 关)" ;;
+      8) return ;;
+    esac
+  done
+}
+
+# ---------- 处理范围：全量 / 按类别 / 手动挑文件 ----------
+pick_files() {
+  local -a items paths
+  local st reason path idx picked _ln2
+  items=(); paths=(); local -a _sts _names
+  _sts=(); _names=()
+  while IFS=$'\t' read -r st reason path; do
+    case "$st" in OK|'') continue ;; esac
+    [ -n "$path" ] || continue
+    paths+=("$path"); _sts+=("$st")
+  done < "$REPORT"
+  [ "${#paths[@]}" -gt 0 ] || { echo "没有可处理的文件（全是 OK）"; return 1; }
+  # 文件名太长会把列表撑乱：一次 python 批量缩略（保留头尾和扩展名）
+  local _ln=0
+  while IFS= read -r _ln2; do _names+=("$_ln2"); done < <(
+    printf '%s\n' "${paths[@]}" | sed 's|.*/||' | shorten_names 52
+  )
+  for idx in "${!paths[@]}"; do
+    items+=("$(status_label "${_sts[$idx]}")  ${_names[$idx]:-}")
+  done
+  # 勾选式，和清理菜单同一套；返回 = 不选
+  # CHECK_PREVIEW：光标停在哪一项，就在下方小窗显示它的完整路径
+  CHECK_PREVIEW=()
+  for idx in "${!paths[@]}"; do CHECK_PREVIEW+=("${paths[$idx]}"); done
+  ui_check "挑选要处理的文件（共 ${#paths[@]} 个）" "${items[@]}" || { CHECK_PREVIEW=(); return 1; }
+  CHECK_PREVIEW=()
+  PICKLIST=$(mktemp "$VF_TMPDIR/vf.XXXXXX"); picked=0; VF_TMPS="${VF_TMPS:+$VF_TMPS
+}$PICKLIST"
+  for idx in "${CHECK_IDX[@]}"; do
+    printf '%s\n' "${paths[$idx]}" >> "$PICKLIST"; picked=$((picked+1))
+  done
+  if [ "$picked" -eq 0 ]; then rm -f "$PICKLIST"; PICKLIST=""; return 1; fi
+  echo "  要处理这 ${picked} 个文件："
+  local _n=0
+  for idx in "${CHECK_IDX[@]}"; do
+    if [ "$_n" -ge 10 ]; then
+      echo "    …还有 $((picked - 10)) 个"
+      break
+    fi
+    echo "    · $(basename "${paths[$idx]}")"
+    _n=$((_n+1))
+  done
+  return 0
+}
+
+choose_scope() {
+  local -a opts ids allst
+  local st n
+  PICKLIST=""
+  SCOPE_STATUSES="$STATUSES"
+  n=$(awk -F'\t' -v s="$STATUSES" 'BEGIN{k=split(s,a,","); for(i=1;i<=k;i++) w[a[i]]=1} w[$1]{c++} END{print c+0}' "$REPORT")
+  opts=("按当前设置（${STATUSES}）— ${n} 个"); ids=("CUR")
+  allst=(REINDEX EXT BADDECODE BROKEN)
+  for st in "${allst[@]}"; do
+    n=$(grep -ac "^$st" "$REPORT" 2>/dev/null); n=${n:-0}
+    [ "$n" -gt 0 ] || continue
+    opts+=("只处理 ${st}（${n} 个）— $(status_label "$st")"); ids+=("$st")
+  done
+  opts+=("手动挑文件（可多选）"); ids+=("PICK")
+  opts+=("返回"); ids+=("BACK")
+
+  hr
+  ui_pick "处理范围" "${opts[@]}" || return 1
+  case "${ids[$PICK_IDX]}" in
+    CUR)  SCOPE_STATUSES="$STATUSES" ;;
+    PICK) pick_files || return 1 ;;
+    BACK) return 1 ;;
+    *)    SCOPE_STATUSES="${ids[$PICK_IDX]}" ;;
+  esac
+  return 0
+}
+
+do_process() {
+  report_path
+  [ -s "$REPORT" ] || { echo "先扫描（菜单 2）"; return; }
+  local cnt mb out miss st p
+
+  # 本次处理范围（全量 / 按类别 / 手动挑）
+  PICKLIST=""
+  SCOPE_STATUSES="$STATUSES"
+  choose_scope || return
+
+  if [ -n "$PICKLIST" ] && [ -s "$PICKLIST" ]; then
+    cnt=$(wc -l < "$PICKLIST" | tr -d ' ')
+    mb=$(while IFS= read -r p; do stat -f %z "$p" 2>/dev/null || echo 0; done < "$PICKLIST" \
+         | awk '{t+=$1} END{printf "%d", t/1024/1024}')
+  else
+    cnt=$(awk -F'\t' -v s="$SCOPE_STATUSES" 'BEGIN{n=split(s,a,","); for(i=1;i<=n;i++) w[a[i]]=1} w[$1]{c++} END{print c+0}' "$REPORT")
+    mb=$(awk -F'\t' -v s="$SCOPE_STATUSES" 'BEGIN{n=split(s,a,","); for(i=1;i<=n;i++) w[a[i]]=1} w[$1]{print $3}' "$REPORT" \
+          | while IFS= read -r p; do stat -f %z "$p" 2>/dev/null || echo 0; done | awk '{t+=$1} END{printf "%d", t/1024/1024}')
+  fi
+  [ "${cnt:-0}" = "0" ] && { echo "所选范围没有文件"; return; }
+
+  # 校验路径是否还在（批量改名/删除后，旧报告会失效）
+  miss=0
+  if [ -n "$PICKLIST" ]; then
+    while IFS= read -r p; do [ -f "$p" ] || miss=$((miss+1)); done < "$PICKLIST"
+  else
+    while IFS=$'\t' read -r st _ p; do
+      case ",${SCOPE_STATUSES}," in *",$st,"*) [ -f "$p" ] || miss=$((miss+1)) ;; esac
+    done < "$REPORT"
+  fi
+  if [ "${miss:-0}" -gt 0 ]; then
+    echo
+    echo "  ${S_WARN} ${miss} 个路径已失效（报告过期：文件可能被改名或删除）"
+    echo "     继续处理会自动跳过它们，但统计会不准；建议先重新扫描"
+    ui_pick "怎么办" "现在重新扫描" "继续（跳过失效的）" "返回" || return
+    case "${PICK_IDX}" in
+      0) engine_scan; pause_; return ;;
+      2) return ;;
+    esac
+  fi
+
+  out="${OUTDIR:-$DIR/_reindexed}"
+  hr
+  echo "  目录      $(short_dir "$DIR")"
+  if [ -n "$PICKLIST" ]; then
+    echo "  范围      手动挑选 ${cnt} 个（约 ${mb} MB）"
+  else
+    echo "  范围      ${SCOPE_STATUSES}（${cnt} 个，约 ${mb} MB）"
+  fi
+  echo "  方式      $(action_label)"
+  echo "  输出      $out"
+  echo "  输出盘可用 $(fmt_kb "$(disk_free_kb "$out")")（本次约需 ${mb} MB）"
+  echo "  日志      $(proc_log_path)"
+  echo "  源文件    $(after_label)"
+  [ "$AFTER" = "move" ] && echo "            → 全部移进 $QDIR_NAME/"
+  hr
+  if [ "$AFTER" = "delete" ]; then
+    echo "  ${S_WARN} 当前设置：处理【成功】的文件会删除源文件，删了找不回来"
+    echo "     处理失败的文件会保留 —— 避免修不好的片子彻底消失"
+    read -r -p "  确认请完整输入 DELETE（其他任意输入即取消）: " yn || true
+    [ "$yn" = "DELETE" ] || { echo "已取消"; return; }
+  else
+    ui_pick "确认" "开始处理" "取消" || { echo "已取消"; return; }
+    [ "${PICK_IDX}" = "0" ] || { echo "已取消"; return; }
+  fi
+  engine_process
+  echo
+  ui_pick "处理完了，接下来" "顺手整理文件名" "返回主菜单" || return 0
+  [ "$PICK_IDX" = "0" ] && rename_menu
+}
+
+# 扫描完直接给下一步，省掉「1→2→4」三跳
+scan_and_offer() {
+  [ -n "$DIR" ] || return 0
+  engine_scan || return 0
+  local cnt
+  cnt=$(awk -F'\t' -v s="$STATUSES" 'BEGIN{n=split(s,a,","); for(i=1;i<=n;i++) w[a[i]]=1} w[$1]{c++} END{print c+0}' "$REPORT" 2>/dev/null)
+  echo
+  if [ "${cnt:-0}" -eq 0 ]; then
+    echo "  当前范围（${STATUSES}）里没有需要处理的文件。"
+    pause_; return 0
+  fi
+  echo "  其中当前设置（${STATUSES}）要处理 ${cnt} 个。"
+  ui_pick "下一步" \
+    "选处理范围，开始处理" \
+    "先看明细 — 看看每个坏在哪" \
+    "返回主菜单" || return 0
+  case "$PICK_IDX" in 0) do_process ;; 1) menu_detail ;; esac
+}
+
+menu_detail() {
+  [ -s "$REPORT" ] || { echo "先扫描"; pause_; return; }
+  local n st cnt
+  local -a opts=() ids=()
+  # 固定顺序：先正常，再从轻到重。零项不显示，跟处理汇总同一规矩
+  echo; hr
+  for st in OK REINDEX EXT BADDECODE BROKEN; do
+    cnt=$(awk -F'\t' -v k="$st" '$1==k{n++} END{print n+0}' "$REPORT")
+    [ "${cnt:-0}" -gt 0 ] && printf '  %s  %d 个\n' "$(status_label "$st")" "$cnt"
+  done
+  hr
+  # 选择器直接用界面词 + 数量，不摆内部状态码
+  for st in REINDEX EXT BADDECODE BROKEN OK; do
+    cnt=$(awk -F'\t' -v k="$st" '$1==k{n++} END{print n+0}' "$REPORT")
+    [ "${cnt:-0}" -gt 0 ] || continue
+    opts+=("$(status_label "$st")（${cnt} 个）"); ids+=("$st")
+  done
+  [ "${#opts[@]}" -eq 0 ] && { echo "  报告是空的"; pause_; return; }
+  opts+=("返回"); ids+=("BACK")
+  UI_COLHEAD=""
+  ui_pick "看哪一类" "${opts[@]}" || return 0
+  st="${ids[$PICK_IDX]:-BACK}"
+  [ "$st" = "BACK" ] && return 0
+  n=$(awk -F'\t' -v k="$st" '$1==k{n++} END{print n+0}' "$REPORT")
+  echo; echo "  $(status_label "$st")（${n} 个）"; hr
+  # 只显示文件名——完整路径一行顶到屏幕外；太长的中间省略，保住头尾和扩展名
+  grep -a "^$st" "$REPORT" | head -40 | python3 -c '
+import sys, unicodedata
+def w(s): return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+def short(s, mx=52):
+    if w(s) <= mx: return s
+    stem, dot, ext = s.rpartition(".")
+    if not dot: stem, ext = s, ""
+    tail_n = max(6, mx // 4)
+    t, tw = "", 0
+    for ch in reversed(stem):
+        if tw + w(ch) > tail_n: break
+        t = ch + t; tw += w(ch)
+    room = mx - tw - 1 - (w(ext) + 1 if ext else 0)
+    h, hw = "", 0
+    for ch in stem:
+        if hw + w(ch) > room: break
+        h += ch; hw += w(ch)
+    return h + "…" + t + ("." + ext if ext else "")
+for line in sys.stdin:
+    f = line.rstrip().split(chr(9))
+    if len(f) < 3: continue
+    name = f[2].rsplit("/", 1)[-1]
+    print("  " + short(name))
+    if len(f) > 1 and f[1] not in ("-", ""):
+        print("     " + f[1])
+'
+  [ "${n:-0}" -gt 40 ] && echo "  ...还有 $((n-40)) 个"
+  pause_
+}
+
+retry_failed() {
+  local log; log=$(proc_log_path)
+  [ -s "$log" ] || { echo "没有失败记录"; pause_; return; }
+  echo; echo "失败记录:"; grep -a '^FAIL' "$log" | awk -F'|' '{n=$2; sub(/.*\//,"",n); printf "  %s — %s\n", n, $3}' | head -20
+  ui_pick "重跑处理" "重跑（按上次失败清单）" "取消" || return
+  [ "$PICK_IDX" = "0" ] && do_process
+}
+
+# ---------- 清理 ----------
+du_total() { [ "$#" -gt 0 ] && du -ch "$@" 2>/dev/null | tail -1 | cut -f1; }
+
+cleanup_menu() {
+  local -a items paths sel
+  local f n sz p i
+  local RD="${REPORTDIR:-$CACHE}"
+  items=(); paths=(); sel=(); disp=()
+
+  n=0; for f in "$RD"/scan-*.tsv; do [ -f "$f" ] && n=$((n+1)); done
+  if [ "$n" -gt 0 ]; then
+    sz=$(du_total "$RD"/scan-*.tsv)
+    items+=("扫描报告 scan-*.tsv — ${n} 个，${sz}"); paths+=("SCAN_ALL")
+  fi
+
+  n=0; for f in "$RD"/plan-*.tsv; do [ -f "$f" ] && n=$((n+1)); done
+  if [ "$n" -gt 0 ]; then
+    sz=$(du_total "$RD"/plan-*.tsv)
+    items+=("改名计划 plan-*.tsv — ${n} 个，${sz}"); paths+=("PLAN_ALL")
+  fi
+
+  f=$(recent_file)
+  [ -f "$f" ] && { items+=("最近目录记录 recent.txt — $(du_total "$f")"); paths+=("RECENT"); }
+
+  n=0; for f in "${TMPDIR:-/tmp}"/vf.* "$VF_TMPDIR"/vfchk.*; do [ -e "$f" ] && n=$((n+1)); done
+  if [ "$n" -gt 0 ]; then
+    sz=$(du_total "${TMPDIR:-/tmp}"/vf.* "$VF_TMPDIR"/vfchk.*)
+    items+=("崩溃残留的临时文件 vf.* — ${n} 个，${sz}"); paths+=("TMPS")
+  fi
+
+  if [ -n "${DIR:-}" ]; then
+    f=$(proc_log_path)
+    if [ -f "$f" ]; then
+      items+=("处理日志 $(basename "$f") — $(du_total "$f")"); paths+=("LOGS")
+    fi
+    n=0; for f in "$(out_path)"/.tmp-*; do [ -e "$f" ] && n=$((n+1)); done
+    if [ "$n" -gt 0 ]; then
+      sz=$(du_total "$(out_path)"/.tmp-*)
+      items+=("中断残留的半成品 .tmp-*（输出目录）— ${n} 个，${sz}"); paths+=("TMPS_OUT")
+    fi
+  fi
+
+  [ -f "$CONF" ] && { items+=("配置文件 config — 删了下次要重设目录和选项"); paths+=("CONF"); }
+
+  hr
+  if [ "${#items[@]}" -eq 0 ]; then
+    echo "  没有可清理的临时文件 ${S_OK}"
+    pause_; return 0
+  fi
+
+  # 统一用 ui_check：每项前 [ ]/[✓]，切换后光标停在原行
+  if ! ui_check "清理（不会碰视频）" "${items[@]}"; then return 0; fi
+  sel=()
+  for i in "${CHECK_IDX[@]}"; do sel+=("${paths[$i]}"); done
+
+  echo
+  echo "  将删除："
+  for p in "${sel[@]}"; do
+    case "$p" in
+      SCAN_ALL) echo "    · 所有扫描报告（主菜单不再显示上次结果）" ;;
+      PLAN_ALL) echo "    · 所有改名计划" ;;
+      RECENT)   echo "    · 最近目录记录" ;;
+      TMPS)     echo "    · 崩溃残留的临时文件" ;;
+      LOGS)     echo "    · 处理日志 $(basename "$(proc_log_path)")（删了只会丢掉重试失败的记录；成品还在，不会重做）" ;;
+      TMPS_OUT) echo "    · 输出目录里中断残留的半成品" ;;
+      CONF)     echo "    · 配置文件（下次启动要重新选目录）" ;;
+    esac
+  done
+  ui_pick "确认删除" "删除" "取消" || { echo "  已取消"; return 0; }
+  [ "$PICK_IDX" = "0" ] || { echo "  已取消"; return 0; }
+
+  for p in "${sel[@]}"; do
+    case "$p" in
+      SCAN_ALL) rm -f "$RD"/scan-*.tsv ;;
+      PLAN_ALL) rm -f "$RD"/plan-*.tsv ;;
+      RECENT)   rm -f "$(recent_file)" "$(recent_file).tmp" ;;
+      TMPS)     rm -rf "${TMPDIR:-/tmp}"/vf.* "$VF_TMPDIR"/vfchk.* ;;
+      LOGS)     rm -f "$(proc_log_path)" ;;
+      TMPS_OUT) rm -f "$(out_path)"/.tmp-* ;;
+      CONF)     rm -f "$CONF" ;;
+    esac
+  done
+  echo "  ${S_OK} 清理完成"
+  pause_
+}
+
+more_menu() {
+  local c
+  while true; do
+    ui_clear
+    hr
+    ui_pick "更多" \
+      "重试上次失败" \
+      "撤销上次改名" \
+      "查看所有路径" \
+      "清理临时文件 / 报告" \
+      "返回上级" || return 0
+    case "$PICK_IDX" in
+      0) retry_failed ;;
+      1) ui_pick "撤销上次改名" "撤销（把文件名改回去）" "取消" || continue
+         [ "$PICK_IDX" = "0" ] && { undo_rename; pause_; } ;;
+      2) show_paths; pause_ ;;
+      3) cleanup_menu ;;
+      4) return ;;
+    esac
+  done
+}
+
+# ============================================================
+# 入口
+# ============================================================
+DIR_ARG=""; DO_SELFTEST=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help)   sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -V|--version) printf '%s  v%s\n' "$TOOL_PRODUCT" "$VERSION"; exit 0 ;;
+    --selftest)  DO_SELFTEST=1; shift ;;
+    --lang)      VF_LANG_CLI="${2:-}"; shift 2 ;;
+    --lang=*)    VF_LANG_CLI="${1#--lang=}"; shift ;;
+    -*)          echo "未知参数：$1" >&2; echo "用 --help 看用法" >&2; exit 2 ;;
+    *)           [ -d "$1" ] && DIR_ARG="${1%/}"; shift ;;
+  esac
+done
+
+# 语言必须在参数解析之后确定（--lang 优先级最高）
+resolve_lang
+i18n_load
+if [ "$DO_SELFTEST" = "1" ]; then selftest; exit $?; fi
+
+# ---------- 依赖预检 ----------
+# 三个都是硬依赖：缺 ffprobe 判不出好坏，缺 ffmpeg 修不了，
+# 缺 python3 连 MP4 结构都解析不了（sniff_kind 靠它）→ 直接退出，
+# 别让人对着「扫描完成但 0 个结果」发呆
+vf_missing=""
+for vf_c in ffmpeg ffprobe python3; do
+  command -v "$vf_c" >/dev/null 2>&1 || vf_missing="$vf_missing $vf_c"
+done
+if [ -n "$vf_missing" ]; then
+  echo
+  echo "  ${S_ERR} 缺少依赖：${vf_missing# }"
+  echo
+  echo "  它们的分工："
+  echo "    ffmpeg / ffprobe  读视频信息、重封装（-c copy，不转码）"
+  echo "    python3           解析 MP4 结构，判断文件哪里坏了"
+  echo
+  echo "  macOS 安装："
+  echo "    brew install ffmpeg"
+  echo "    （python3 一般系统自带；确实缺就 brew install python3）"
+  echo
+  echo "  装好后重新运行：$0"
+  echo
+  exit 1
+fi
+
+if [ -n "$DIR_ARG" ]; then DIR="$DIR_ARG"; add_recent "$DIR"; fi
+
+# 上次的目录可能已不存在（盘没插 / 被改名），别拿旧报告误导人
+if [ -n "${DIR:-}" ] && [ ! -d "$DIR" ]; then
+  echo "  ${S_WARN} 上次使用的目录已不存在：$DIR"
+  echo "     （盘没插上？或目录被改名了）"
+  DIR=""
+fi
+
+# ---------- 品牌：启动 banner 与收尾语 ----------
+show_banner() {
+  [ -t 1 ] || return 0
+  [ "${TERM:-dumb}" = "dumb" ] && return 0
+  # 大字用 figlet ansi_shadow 字体生成（"SOLARUMA"，69 列），
+  # 配色照搬 Hermes 自身 banner 的三档金色渐变：亮金 → 琥珀 → 古铜。
+  printf '\n'
+  printf '  %s███████╗ ██████╗ ██╗      █████╗ ██████╗ ██╗   ██╗███╗   ███╗ █████╗%s\n' "$C_GOLD" "$C_RST"
+  printf '  %s██╔════╝██╔═══██╗██║     ██╔══██╗██╔══██╗██║   ██║████╗ ████║██╔══██╗%s\n' "$C_GOLD" "$C_RST"
+  printf '  %s███████╗██║   ██║██║     ███████║██████╔╝██║   ██║██╔████╔██║███████║%s\n' "$C_AMBER" "$C_RST"
+  printf '  %s╚════██║██║   ██║██║     ██╔══██║██╔══██╗██║   ██║██║╚██╔╝██║██╔══██║%s\n' "$C_AMBER" "$C_RST"
+  printf '  %s███████║╚██████╔╝███████╗██║  ██║██║  ██║╚██████╔╝██║ ╚═╝ ██║██║  ██║%s\n' "$C_BRONZE" "$C_RST"
+  printf '  %s╚══════╝ ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝╚═╝  ╚═╝%s\n' "$C_BRONZE" "$C_RST"
+  printf '\n'
+  printf '  %s%s%s  %s%s%s%s   %sv%s%s\n' \
+    "$C_BLUE" "$TOOLS_BRAND" "$C_RST" \
+    "$C_B" "$C_GOLD" "$TOOL_TITLE" "$C_RST" \
+    "$C_DIM" "$VERSION" "$C_RST"
+  printf '  %s%s%s\n' "$C_DIM" "$TOOL_TAGLINE" "$C_RST"
+}
+
+# 首轮之后收成一行，避免每次重绘都刷 8 行
+brand_line() {
+  printf '  %s%s%s%s %s·%s %s%s%s%s  %sv%s%s\n' \
+    "$C_DIM" "$C_BLUE" "$TOOLS_BRAND" "$C_RST" \
+    "$C_DIM" "$C_RST" \
+    "$C_B" "$C_GOLD" "$TOOL_TITLE" "$C_RST" \
+    "$C_DIM" "$VERSION" "$C_RST"
+}
+
+vf_bye() {
+  printf '\n  %s☀%s  %s原片都在，安心收工%s\n\n' "$C_GOLD" "$C_RST" "$C_DIM" "$C_RST"
+  exit 0
+}
+
+while true; do
+  ui_clear
+  report_path
+  if [ "${VF_BANNER_DONE:-0}" = "0" ]; then
+    VF_BANNER_DONE=1
+    # 真终端给完整 banner；管道里给一行纯文本，别让日志失去标题
+    if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then show_banner; else brand_line; fi
+  else
+    brand_line
+  fi
+  hr
+  # 状态不再各占一行——直接排在对应菜单项右边，一眼对应上「这一项现在是什么」
+  _H_txt=""; _H_stale=0
+  if [ -s "$REPORT" ]; then
+    _H_res=$(awk -F'\t' '
+      {c[$1]++}
+      END{
+        split("OK REINDEX EXT BADDECODE BROKEN", o, " ")
+        for (i=1;i<=5;i++) if (o[i] in c) printf "%s=%d\n", o[i], c[o[i]]
+      }' "$REPORT")
+    while IFS='=' read -r _H_k _H_n; do
+      [ -n "$_H_k" ] || continue
+      _H_txt="${_H_txt:+$_H_txt · }$(status_label "$_H_k") ${_H_n}"
+    done <<EOF
+$_H_res
+EOF
+    # 抽头 3 条看报告是否过期（文件被改名/删掉后路径会对不上）
+    _st=0; _n=0; _p=""
+    while IFS=$'\t' read -r _s _r _p; do
+      _n=$((_n+1)); [ -f "$_p" ] || _st=$((_st+1))
+      [ "$_n" -ge 3 ] && break
+    done < "$REPORT"
+    [ "$_st" -gt 0 ] && _H_stale=1
+  fi
+  [ -n "$_H_txt" ] || _H_txt="（未扫描）"
+  [ "$_H_stale" = "1" ] && _H_txt="${_H_txt}（需重扫）"
+
+  _mi=()
+  while IFS= read -r _l || [ -n "$_l" ]; do [ -n "$_l" ] && _mi+=("$_l"); done <<EOF
+$(printf '%s\t%s\n' \
+  "选目录" "$(short_dir "${DIR:-（未选）}")" \
+  "重新扫描" "$_H_txt" \
+  "看结果明细" "" \
+  "开始处理" "$(action_short)" \
+  "批量改名" "$(rename_short)" \
+  "设置" "" \
+  "更多" "" \
+  "退出" "" | two_col)
+EOF
+  UI_COLHEAD="$(printf '%s\t%s' '操作' '当前' | two_col)"
+  ui_pick "主菜单" "${_mi[@]}" || vf_bye
+  UI_COLHEAD=""
+  # delete 是唯一会丢源的配置，值得单独顶一行红字（其余都在设置里看）
+  [ "${AFTER:-keep}" = "delete" ] && \
+    printf '  %s⚠ 处理后源文件会被删除（设置里可改回）%s\n' "$C_ERR" "$C_RST"
+  case "$PICK_IDX" in
+    0) pick_dir || continue
+       ui_pick "目录已切换" "立即扫描这个目录" "先回菜单（稍后再扫）" || continue
+       [ "$PICK_IDX" = "0" ] && scan_and_offer ;;
+    1) [ -n "$DIR" ] || { echo "先选目录"; continue; }
+       # 扫描耗时且会覆盖上次结果，先问一句
+       if [ -s "$REPORT" ]; then
+         ui_pick "重新扫描" "开始扫描（会覆盖上次结果）" "取消" || continue
+         [ "$PICK_IDX" = "0" ] || continue
+       fi
+       scan_and_offer ;;
+    2) menu_detail ;;
+    3) [ -n "$DIR" ] || { echo "先选目录"; continue; }; do_process ;;
+    4) rename_menu ;;
+    5) settings_menu ;;
+    6) more_menu ;;
+    7) vf_bye ;;
+    *) echo "无效选择" ;;
+  esac
+done
