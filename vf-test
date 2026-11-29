@@ -461,16 +461,45 @@ t_render(){
 }
 
 # ============================================================
+t_i18n(){
+  echo "${Y}── i18n（中英切换）──${Z}"
+  local d="$T/i18"; mkdir -p "$d"
+  # 不写 LANG_UI，靠系统 locale 决定
+  printf "DIR='%s'\nDEPTH=1\nSTATUSES='REINDEX,EXT,BROKEN'\nAFTER=keep\nACTION=smart\n" "$d" > "$VF_CONF"
+  rm -f "$VF_CACHE"/scan-*.tsv "$VF_CACHE"/plan-*.tsv 2>/dev/null
+
+  local oe; oe=$(printf '8\n' | LANG=en_US.UTF-8 "$TOOL" 2>&1)
+  has   "英文菜单标题"           "$oe" "Main menu"
+  has   "英文菜单项"             "$oe" "Pick folder"
+  has   "英文退出语"             "$oe" "Originals are safe"
+  hasnt "英文界面无未翻译标记"   "$oe" "⟦"
+
+  local oz; oz=$(printf '8\n' | LANG=zh_CN.UTF-8 "$TOOL" 2>&1)
+  has   "中文菜单标题"           "$oz" "主菜单"
+  has   "中文退出语"             "$oz" "原片都在"
+  hasnt "中文界面无未翻译标记"   "$oz" "⟦"
+
+  # 配置里的 LANG_UI 优先级高于系统 locale
+  printf "DIR='%s'\nDEPTH=1\nSTATUSES='REINDEX'\nAFTER=keep\nACTION=smart\nLANG_UI=en\n" "$d" > "$VF_CONF"
+  local oc; oc=$(printf '8\n' | LANG=zh_CN.UTF-8 "$TOOL" 2>&1)
+  has "LANG_UI=en 压过系统 locale" "$oc" "Main menu"
+
+  # 检测不到 locale 时默认英文（新装的机器常见）
+  local on; on=$(printf '8\n' | env -u LANG -u LC_ALL -u LC_MESSAGES "$TOOL" 2>&1)
+  has "无 locale 时默认英文" "$on" "Main menu"
+}
+
+# ============================================================
 echo "${D}生成 fixture...${Z}"; echo
 [ -x "$TOOL" ] || { echo "${R}找不到被测程序: $TOOL${Z}" >&2; exit 2; }
 
 if [ -z "$GROUPS_ARG" ]; then
-  t_scan; t_process; t_ui; t_safety; t_polish; t_tty; t_render
+  t_scan; t_process; t_ui; t_safety; t_polish; t_i18n; t_tty; t_render
 else
   for g in $GROUPS_ARG; do
     case "$g" in
       scan) t_scan ;; process) t_process ;; ui) t_ui ;;
-      safety) t_safety ;; polish) t_polish ;; tty) t_tty ;; render) t_render ;;
+      safety) t_safety ;; polish) t_polish ;; i18n) t_i18n ;; tty) t_tty ;; render) t_render ;;
       *) echo "${R}未知组: $g${Z}" >&2 ;;
     esac
   done

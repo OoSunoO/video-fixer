@@ -428,7 +428,7 @@ pause_() {
 # 铁律 1：逻辑标识（status 值 / 配置值 / 目录名 / 变量名）永远英文
 # 铁律 2：语言只走自建变量，绝不 export LANG/LC_ALL（会破坏 SED_LC 的中文正则）
 # ============================================================
-VF_LANG="zh"          # 运行时界面语言：zh|en
+VF_LANG="en"          # 运行时界面语言：zh|en（检测不到 locale 时用英文）
 VF_LANG_CLI=""        # 命令行 --lang，优先级最高，绝不回写配置
 I18N_KEYS="status_OK status_REINDEX status_EXT status_BADDECODE status_BROKEN hint_OK hint_REINDEX hint_EXT hint_BADDECODE hint_BROKEN action_remux action_rename after_keep after_delete after_move rename_keep rename_suggest rename_regex rename_template"
 
@@ -454,6 +454,41 @@ i18n_zh() {
   M_rename_suggest='按建议删片段'
   M_rename_regex='正则'
   M_rename_template='模板'
+  # 主菜单
+  M_menu_title='主菜单'
+  M_menu_dir='选目录'
+  M_menu_rescan='重新扫描'
+  M_menu_detail='看结果明细'
+  M_menu_process='开始处理'
+  M_menu_rename='批量改名'
+  M_menu_settings='设置'
+  M_menu_more='更多'
+  M_menu_quit='退出'
+  M_col_action='操作'
+  M_col_current='当前'
+  M_state_none='（未选）'
+  M_state_unscanned='（未扫描）'
+  M_state_stale='（需重扫）'
+  M_warn_after_delete='⚠ 处理后源文件会被删除（设置里可改回）'
+  # 右列短名（窄位置用）
+  M_short_remux='一律重封装'
+  M_short_smart='智能'
+  M_short_delete='删除'
+  M_short_move='移到隔离区'
+  M_short_keep='保留'
+  M_on='开'
+  M_off='关'
+  M_short_rename_keep='不改名'
+  M_short_regex='正则'
+  M_short_template='模板'
+  M_short_suggest='按建议'
+  M_sOK='正常'
+  M_sREINDEX='无索引'
+  M_sEXT='后缀'
+  M_sBADDECODE='解码'
+  M_sBROKEN='文件头'
+  M_sNONE='无'
+  M_bye='原片都在，安心收工'
 }
 
 # shellcheck disable=SC2034
@@ -477,12 +512,49 @@ i18n_en() {
   M_rename_suggest='Strip by suggestion'
   M_rename_regex='Regex'
   M_rename_template='Template'
+  # Main menu
+  M_menu_title='Main menu'
+  M_menu_dir='Pick folder'
+  M_menu_rescan='Rescan'
+  M_menu_detail='Details'
+  M_menu_process='Process'
+  M_menu_rename='Batch rename'
+  M_menu_settings='Settings'
+  M_menu_more='More'
+  M_menu_quit='Quit'
+  M_col_action='Action'
+  M_col_current='Current'
+  M_state_none='(none)'
+  M_state_unscanned='(not scanned)'
+  M_state_stale=' (rescan needed)'
+  M_warn_after_delete='⚠ Source files will be deleted after processing (change in Settings)'
+  # Short labels for the right column
+  M_short_remux='Always remux'
+  M_short_smart='Smart'
+  M_short_delete='Delete'
+  M_short_move='To quarantine'
+  M_short_keep='Keep'
+  M_on='on'
+  M_off='off'
+  M_short_rename_keep='No rename'
+  M_short_regex='Regex'
+  M_short_template='Template'
+  M_short_suggest='Suggested'
+  M_sOK='OK'
+  M_sREINDEX='NoIndx'
+  M_sEXT='Ext'
+  M_sBADDECODE='Decode'
+  M_sBROKEN='Header'
+  M_sNONE='none'
+  M_bye='Originals are safe. Done.'
 }
 
 i18n_load() {
-  case "${VF_LANG:-zh}" in
+  # 先铺满中文（保证每个 key 都有值），再用英文覆盖。
+  # 英文没翻译到的词条会回退中文，不会显示 ⟦key⟧——这样翻译可以分批做。
+  i18n_zh
+  case "${VF_LANG:-en}" in
     en) i18n_en ;;
-    *)  i18n_zh ;;
   esac
 }
 
@@ -605,18 +677,14 @@ action_label() { ui_t "action_$ACTION"; }
 after_label()  { ui_t "after_$AFTER"; }
 rename_label() { ui_t "rename_$RENAME_MODE"; }
 # 菜单右列只有窄窄一条，用短标签；完整说法留给设置页
-action_short() { case "$ACTION" in remux) printf '一律重封装';; *) printf '智能';; esac; }
-after_short() { case "$AFTER" in delete) printf '删除';; move) printf '移到隔离区';; *) printf '保留';; esac; }
-onoff() { if [ "${1:-0}" = "1" ]; then printf '开'; else printf '关'; fi; }
+action_short() { case "$ACTION" in remux) ui_t short_remux;; *) ui_t short_smart;; esac; }
+after_short() { case "$AFTER" in delete) ui_t short_delete;; move) ui_t short_move;; *) ui_t short_keep;; esac; }
+onoff() { if [ "${1:-0}" = "1" ]; then ui_t on; else ui_t off; fi; }
 # 状态集合压缩成右列放得下的短词
 # 单状态短名：进度行/窄位置用，不超过 3 个汉字
 status_short() {
   case "$1" in
-    OK)        printf '正常' ;;
-    REINDEX)   printf '无索引' ;;
-    EXT)       printf '后缀' ;;
-    BADDECODE) printf '解码' ;;
-    BROKEN)    printf '文件头' ;;
+    OK|REINDEX|EXT|BADDECODE|BROKEN) ui_t "s$1" ;;
     *)         printf '%s' "$1" ;;
   esac
 }
@@ -626,16 +694,13 @@ statuses_short() {
   for k in REINDEX EXT BADDECODE BROKEN; do
     case ",${STATUSES}," in *",$k,"*)
       case "$k" in
-        REINDEX)   out="${out:+$out,}无索引" ;;
-        EXT)       out="${out:+$out,}后缀" ;;
-        BADDECODE) out="${out:+$out,}解码" ;;
-        BROKEN)    out="${out:+$out,}文件头" ;;
+        REINDEX|EXT|BADDECODE|BROKEN) out="${out:+$out,}$(ui_t "s$k")" ;;
       esac ;;
     esac
   done
-  printf '%s' "${out:-无}"
+  printf '%s' "${out:-$(ui_t sNONE)}"
 }
-rename_short() { case "$RENAME_MODE" in keep) printf '不改名';; regex) printf '正则';; template) printf '模板';; *) printf '按建议';; esac; }
+rename_short() { case "$RENAME_MODE" in keep) ui_t short_rename_keep;; regex) ui_t short_regex;; template) ui_t short_template;; *) ui_t short_suggest;; esac; }
 
 # 两列排版：左边菜单项，右边当前值。
 # 中文占 2 列、ASCII 占 1 列，bash 的 ${#} 只数个数，所以交给 python 按东亚宽度算。
@@ -2337,7 +2402,7 @@ brand_line() {
 }
 
 vf_bye() {
-  printf '\n  %s☀%s  %s原片都在，安心收工%s\n\n' "$C_GOLD" "$C_RST" "$C_DIM" "$C_RST"
+  printf '\n  %s☀%s  %s%s%s\n\n' "$C_GOLD" "$C_RST" "$C_DIM" "$(ui_t bye)" "$C_RST"
   exit 0
 }
 
@@ -2375,27 +2440,27 @@ EOF
     done < "$REPORT"
     [ "$_st" -gt 0 ] && _H_stale=1
   fi
-  [ -n "$_H_txt" ] || _H_txt="（未扫描）"
-  [ "$_H_stale" = "1" ] && _H_txt="${_H_txt}（需重扫）"
+  [ -n "$_H_txt" ] || _H_txt="$(ui_t state_unscanned)"
+  [ "$_H_stale" = "1" ] && _H_txt="${_H_txt}$(ui_t state_stale)"
 
   _mi=()
   while IFS= read -r _l || [ -n "$_l" ]; do [ -n "$_l" ] && _mi+=("$_l"); done <<EOF
 $(printf '%s\t%s\n' \
-  "选目录" "$(short_dir "${DIR:-（未选）}")" \
-  "重新扫描" "$_H_txt" \
-  "看结果明细" "" \
-  "开始处理" "$(action_short)" \
-  "批量改名" "$(rename_short)" \
-  "设置" "" \
-  "更多" "" \
-  "退出" "" | two_col)
+  "$(ui_t menu_dir)" "$(short_dir "${DIR:-$(ui_t state_none)}")" \
+  "$(ui_t menu_rescan)" "$_H_txt" \
+  "$(ui_t menu_detail)" "" \
+  "$(ui_t menu_process)" "$(action_short)" \
+  "$(ui_t menu_rename)" "$(rename_short)" \
+  "$(ui_t menu_settings)" "" \
+  "$(ui_t menu_more)" "" \
+  "$(ui_t menu_quit)" "" | two_col)
 EOF
-  UI_COLHEAD="$(printf '%s\t%s' '操作' '当前' | two_col)"
-  ui_pick "主菜单" "${_mi[@]}" || vf_bye
+  UI_COLHEAD="$(printf '%s\t%s' "$(ui_t col_action)" "$(ui_t col_current)" | two_col)"
+  ui_pick "$(ui_t menu_title)" "${_mi[@]}" || vf_bye
   UI_COLHEAD=""
   # delete 是唯一会丢源的配置，值得单独顶一行红字（其余都在设置里看）
   [ "${AFTER:-keep}" = "delete" ] && \
-    printf '  %s⚠ 处理后源文件会被删除（设置里可改回）%s\n' "$C_ERR" "$C_RST"
+    printf '  %s%s%s\n' "$C_ERR" "$(ui_t warn_after_delete)" "$C_RST" "$C_ERR" "$C_RST"
   case "$PICK_IDX" in
     0) pick_dir || continue
        ui_pick "目录已切换" "立即扫描这个目录" "先回菜单（稍后再扫）" || continue
