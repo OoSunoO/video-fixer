@@ -532,6 +532,30 @@ i18n_zh() {
   M_offer_scope='选处理范围，开始处理'
   M_offer_detail='先看明细 — 看看每个坏在哪'
   M_list_sep='、'
+  # do_process（处理确认页）
+  M_do_scan_first='先扫描（菜单 2）'
+  M_do_empty='所选范围没有文件'
+  M_do_stale_warn='  %s %s 个路径已失效（报告过期：文件可能被改名或删除）'
+  M_do_stale_hint='     继续处理会自动跳过它们，但统计会不准；建议先重新扫描'
+  M_do_howto='怎么办'
+  M_do_rescan_now='现在重新扫描'
+  M_do_continue='继续（跳过失效的）'
+  M_do_folder='  目录       %s'
+  M_do_scope_pick='  范围       手动挑选 %s 个（约 %s MB）'
+  M_do_scope_auto='  范围       %s（%s 个，约 %s MB）'
+  M_do_method='  方式       %s'
+  M_do_output='  输出       %s'
+  M_do_disk='  输出盘可用 %s（本次约需 %s MB）'
+  M_do_log='  日志       %s'
+  M_do_source='  源文件     %s'
+  M_do_move_to='               → 全部移进 %s/'
+  M_do_del_warn='  %s 当前设置：处理【成功】的文件会删除源文件，删了找不回来'
+  M_do_del_hint='     处理失败的文件会保留 —— 避免修不好的片子彻底消失'
+  M_do_del_confirm='  确认请完整输入 DELETE（其他任意输入即取消）: '
+  M_do_confirm='确认'
+  M_do_start='开始处理'
+  M_do_after='处理完了，接下来'
+  M_do_after_rename='顺手整理文件名'
 }
 
 # shellcheck disable=SC2034
@@ -633,6 +657,30 @@ i18n_en() {
   M_offer_scope='Choose scope and start'
   M_offer_detail='Show details first — see what is wrong with each'
   M_list_sep=', '
+  # do_process (confirmation page)
+  M_do_scan_first='Scan first (menu 2)'
+  M_do_empty='No files in the selected scope'
+  M_do_stale_warn='  %s %s paths no longer exist (stale report: files may have been renamed or deleted)'
+  M_do_stale_hint='     Processing will skip them, but the counts will be off. Rescan first is safer.'
+  M_do_howto='What now?'
+  M_do_rescan_now='Rescan now'
+  M_do_continue='Continue (skip stale)'
+  M_do_folder='  Folder     %s'
+  M_do_scope_pick='  Scope      manual pick, %s files (~%s MB)'
+  M_do_scope_auto='  Scope      %s (%s files, ~%s MB)'
+  M_do_method='  Method     %s'
+  M_do_output='  Output     %s'
+  M_do_disk='  Disk free  %s (this run needs ~%s MB)'
+  M_do_log='  Log        %s'
+  M_do_source='  Source     %s'
+  M_do_move_to='               -> all moved into %s/'
+  M_do_del_warn='  %s Current setting: source files are DELETED after a successful run. This cannot be undone.'
+  M_do_del_hint='     Files that fail are kept -- so a bad file never disappears silently.'
+  M_do_del_confirm='  Type DELETE to confirm (anything else cancels): '
+  M_do_confirm='Confirm'
+  M_do_start='Start processing'
+  M_do_after='Done. What next?'
+  M_do_after_rename='Tidy up filenames'
 }
 
 i18n_load() {
@@ -776,7 +824,13 @@ status_list_label() {
   _o=$(printf '%s\n' "$1" | tr ',' '\n' | while IFS= read -r _x; do status_label "$_x"; printf '%s' "$_sep"; done)
   printf '%s' "${_o%"$_sep"}"
 }
-action_label() { ui_t "action_$ACTION"; }
+# 配置值被手改成不认识的值时，显示原值而不是 ⟦action_xxx⟧
+action_label() {
+  case "$ACTION" in
+    remux|rename) ui_t "action_$ACTION" ;;
+    *) printf '%s' "$ACTION" ;;
+  esac
+}
 after_label()  { ui_t "after_$AFTER"; }
 rename_label() { ui_t "rename_$RENAME_MODE"; }
 # 菜单右列只有窄窄一条，用短标签；完整说法留给设置页
@@ -1256,7 +1310,7 @@ remux_tracked() {
 engine_process() {
   local out plist log i=0 ok=0 fail=0 skip=0 skip_exists=0 coll=0 partial=0 proc_cnt=0 need_bytes=0 avail_kb f base name szh tmp tmp2 kindnow extnow target k fsz avail_now vrc=1 vrc2=1 srcd="" outd="" cand="" ssz=0 csz=0 pct=0 prev="" t0=0 out_bytes=0 elapsed=0 outkind="" outkind2=""
   report_path
-  [ -s "$REPORT" ] || { echo "先扫描（菜单 2）"; return; }
+  [ -s "$REPORT" ] || { echo "$(ui_t do_scan_first)"; return; }
   out=$(out_path); log=$(proc_log_path)
   [ -n "$LOGPATH" ] && mkdir -p "$(dirname "$log")" 2>/dev/null
   if ! mkdir -p "$out" 2>/dev/null || ! touch "$out/.w" 2>/dev/null; then
@@ -2166,7 +2220,7 @@ choose_scope() {
 
 do_process() {
   report_path
-  [ -s "$REPORT" ] || { echo "先扫描（菜单 2）"; return; }
+  [ -s "$REPORT" ] || { echo "$(ui_t do_scan_first)"; return; }
   local cnt mb out miss st p
 
   # 本次处理范围（全量 / 按类别 / 手动挑）
@@ -2183,7 +2237,7 @@ do_process() {
     mb=$(awk -F'\t' -v s="$SCOPE_STATUSES" 'BEGIN{n=split(s,a,","); for(i=1;i<=n;i++) w[a[i]]=1} w[$1]{print $3}' "$REPORT" \
           | while IFS= read -r p; do stat -f %z "$p" 2>/dev/null || echo 0; done | awk '{t+=$1} END{printf "%d", t/1024/1024}')
   fi
-  [ "${cnt:-0}" = "0" ] && { echo "所选范围没有文件"; return; }
+  [ "${cnt:-0}" = "0" ] && { echo "$(ui_t do_empty)"; return; }
 
   # 校验路径是否还在（批量改名/删除后，旧报告会失效）
   miss=0
@@ -2196,9 +2250,9 @@ do_process() {
   fi
   if [ "${miss:-0}" -gt 0 ]; then
     echo
-    echo "  ${S_WARN} ${miss} 个路径已失效（报告过期：文件可能被改名或删除）"
-    echo "     继续处理会自动跳过它们，但统计会不准；建议先重新扫描"
-    ui_pick "怎么办" "现在重新扫描" "继续（跳过失效的）" "$(ui_t ui_back)" || return
+    printf "$(ui_t do_stale_warn)\n" "$S_WARN" "$miss"
+    echo "$(ui_t do_stale_hint)"
+    ui_pick "$(ui_t do_howto)" "$(ui_t do_rescan_now)" "$(ui_t do_continue)" "$(ui_t ui_back)" || return
     case "${PICK_IDX}" in
       0) engine_scan; pause_; return ;;
       2) return ;;
@@ -2207,31 +2261,31 @@ do_process() {
 
   out="${OUTDIR:-$DIR/_reindexed}"
   hr
-  echo "  目录      $(short_dir "$DIR")"
+  printf "$(ui_t do_folder)\n" "$(short_dir "$DIR")"
   if [ -n "$PICKLIST" ]; then
-    echo "  范围      手动挑选 ${cnt} 个（约 ${mb} MB）"
+    printf "$(ui_t do_scope_pick)\n" "$cnt" "$mb"
   else
-    echo "  范围      ${SCOPE_STATUSES}（${cnt} 个，约 ${mb} MB）"
+    printf "$(ui_t do_scope_auto)\n" "$(status_list_label "$SCOPE_STATUSES")" "$cnt" "$mb"
   fi
-  echo "  方式      $(action_label)"
-  echo "  输出      $out"
-  echo "  输出盘可用 $(fmt_kb "$(disk_free_kb "$out")")（本次约需 ${mb} MB）"
-  echo "  日志      $(proc_log_path)"
-  echo "  源文件    $(after_label)"
-  [ "$AFTER" = "move" ] && echo "            → 全部移进 $QDIR_NAME/"
+  printf "$(ui_t do_method)\n" "$(action_label)"
+  printf "$(ui_t do_output)\n" "$out"
+  printf "$(ui_t do_disk)\n" "$(fmt_kb "$(disk_free_kb "$out")")" "$mb"
+  printf "$(ui_t do_log)\n" "$(proc_log_path)"
+  printf "$(ui_t do_source)\n" "$(after_label)"
+  [ "$AFTER" = "move" ] && printf "$(ui_t do_move_to)\n" "$QDIR_NAME"
   hr
   if [ "$AFTER" = "delete" ]; then
-    echo "  ${S_WARN} 当前设置：处理【成功】的文件会删除源文件，删了找不回来"
-    echo "     处理失败的文件会保留 —— 避免修不好的片子彻底消失"
-    read -r -p "  确认请完整输入 DELETE（其他任意输入即取消）: " yn || true
+    printf "$(ui_t do_del_warn)\n" "$S_WARN"
+    echo "$(ui_t do_del_hint)"
+    read -r -p "$(ui_t do_del_confirm)" yn || true
     [ "$yn" = "DELETE" ] || { echo "$(ui_t ui_cancelled)"; return; }
   else
-    ui_pick "确认" "开始处理" "$(ui_t ui_cancel)" || { echo "$(ui_t ui_cancelled)"; return; }
+    ui_pick "$(ui_t do_confirm)" "$(ui_t do_start)" "$(ui_t ui_cancel)" || { echo "$(ui_t ui_cancelled)"; return; }
     [ "${PICK_IDX}" = "0" ] || { echo "$(ui_t ui_cancelled)"; return; }
   fi
   engine_process
   echo
-  ui_pick "处理完了，接下来" "顺手整理文件名" "$(ui_t ui_back_main)" || return 0
+  ui_pick "$(ui_t do_after)" "$(ui_t do_after_rename)" "$(ui_t ui_back_main)" || return 0
   [ "$PICK_IDX" = "0" ] && rename_menu
 }
 
