@@ -222,10 +222,10 @@ out_path()      { printf '%s' "${OUTDIR:-$DIR/_reindexed}"; }
 # 把 DEPTH 数字翻成人话：界面上一律不出现「递归」这种词
 depth_label() {
   case "${DEPTH:-1}" in
-    0) printf '只看当前文件夹' ;;
-    1) printf '含 1 层子文件夹' ;;
-    9) printf '一直往下，最多 9 层' ;;
-    *) printf '含 %s 层子文件夹' "$DEPTH" ;;
+    0) ui_t depth_0 ;;
+    1) ui_t depth_1 ;;
+    9) ui_t depth_9 ;;
+    *) printf "$(ui_t depth_n)" "$DEPTH" ;;
   esac
 }
 
@@ -489,6 +489,49 @@ i18n_zh() {
   M_sBROKEN='文件头'
   M_sNONE='无'
   M_bye='原片都在，安心收工'
+  # 深度
+  M_depth_0='只看当前文件夹'
+  M_depth_1='含 1 层子文件夹'
+  M_depth_9='一直往下，最多 9 层'
+  M_depth_n='含 %s 层子文件夹'
+  # 扫描
+  M_scan_aborted='扫描中止：临时文件创建不出来。清一下临时目录，或把 TMPDIR 指到可写位置'
+  M_scan_dir='目录: %s'
+  M_scan_candidates='候选文件: %s 个（%s）'
+  M_scan_banner='========== 扫描（只读，不改文件） =========='
+  M_scan_skip_weird='  %s 跳过（文件名含换行/制表符）: %s'
+  M_scan_progress='  [%s/%s] %s'
+  M_scan_results='扫描结果：'
+  M_scan_cat_row='  %-18s %3d 个   %s'
+  M_scan_empty='  （没有扫描到可处理的文件）'
+  M_scan_weird_warn='  %s %s 个文件名含换行/制表符，已跳过（报告格式装不下这种名字）'
+  M_scan_weird_hint='     建议先把这些文件的换行去掉，再重新扫描'
+  M_scan_cat_hdr='%s（%s 个）：'
+  M_scan_more='  …还有 %s 个'
+  M_scan_report='报告: %s'
+  # 扫描原因（存进报告的是 key，显示时翻译）
+  M_reason_noinit='缺 init 段（可借头修复，见脚本头 TODO）'
+  M_reason_nomoov='缺 moov（拷贝中断/未写完）'
+  M_reason_frag='无索引/碎片化'
+  M_reason_badheader='文件头无法解析'
+  M_reason_decode30='前 30 秒解码报错'
+  M_reason_ext='后缀 .%s 实际 %s'
+  # 通用界面词
+  M_ui_back='返回'
+  M_ui_back_main='返回主菜单'
+  M_ui_cancel='取消'
+  M_ui_cancelled='已取消'
+  M_ui_yes='执行'
+  M_ui_no='不执行'
+  M_ui_done='完成（已选 %s 项）'
+  M_ui_empty_pick='还没选任何一项'
+  # scan_and_offer
+  M_offer_no_files='  当前范围（%s）里没有需要处理的文件。'
+  M_offer_count='  要处理 %s 个（当前设置：%s）。'
+  M_offer_title='下一步'
+  M_offer_scope='选处理范围，开始处理'
+  M_offer_detail='先看明细 — 看看每个坏在哪'
+  M_list_sep='、'
 }
 
 # shellcheck disable=SC2034
@@ -547,6 +590,49 @@ i18n_en() {
   M_sBROKEN='Header'
   M_sNONE='none'
   M_bye='Originals are safe. Done.'
+  # Depth
+  M_depth_0='current folder only'
+  M_depth_1='including 1 subfolder level'
+  M_depth_9='all levels, up to 9'
+  M_depth_n='including %s subfolder levels'
+  # Scan
+  M_scan_aborted='Scan aborted: cannot create a temp file. Clean the temp dir or point TMPDIR somewhere writable.'
+  M_scan_dir='Folder: %s'
+  M_scan_candidates='Candidates: %s files (%s)'
+  M_scan_banner='========== Scanning (read-only, no changes) =========='
+  M_scan_skip_weird='  %s skipped (filename contains newline/tab): %s'
+  M_scan_progress='  [%s/%s] %s'
+  M_scan_results='Scan results:'
+  M_scan_cat_row='  %-24s %3d files  %s'
+  M_scan_empty='  (nothing processable found)'
+  M_scan_weird_warn='  %s %s files have newline/tab in the name and were skipped (report format cannot hold them)'
+  M_scan_weird_hint='     Rename those files to remove the newline, then rescan'
+  M_scan_cat_hdr='%s (%s):'
+  M_scan_more='  …%s more'
+  M_scan_report='Report: %s'
+  # Scan reasons (stored as keys, translated on display)
+  M_reason_noinit='missing init segment (fixable by borrowing a header, see TODO)'
+  M_reason_nomoov='missing moov (interrupted / incomplete copy)'
+  M_reason_frag='no index / fragmented'
+  M_reason_badheader='header cannot be parsed'
+  M_reason_decode30='decode error in the first 30s'
+  M_reason_ext='extension .%s but actual %s'
+  # Common UI words
+  M_ui_back='Back'
+  M_ui_back_main='Back to main menu'
+  M_ui_cancel='Cancel'
+  M_ui_cancelled='Cancelled'
+  M_ui_yes='Run'
+  M_ui_no='Skip'
+  M_ui_done='Done (%s selected)'
+  M_ui_empty_pick='Nothing selected yet'
+  # scan_and_offer
+  M_offer_no_files='  Nothing to process in the current scope (%s).'
+  M_offer_count='  %s files to process with the current settings (%s).'
+  M_offer_title='Next step'
+  M_offer_scope='Choose scope and start'
+  M_offer_detail='Show details first — see what is wrong with each'
+  M_list_sep=', '
 }
 
 i18n_load() {
@@ -668,10 +754,27 @@ for line in sys.stdin.read().split("\n"):
 status_label() { ui_t "status_$1"; }
 # 逗号分隔的状态码列表 → 中文顿号列表。
 # 注意 printf 必须带 \n：tr 拆行后最后一行没有换行符，while read 会把它丢掉。
+# 扫描原因：报告里存 key，显示时翻译。
+# 旧报告存的是中文原文，落到 *) 分支原样输出——保证老报告还能看。
+reason_label() {
+  case "$1" in
+    noinit)    ui_t reason_noinit ;;
+    nomoov)    ui_t reason_nomoov ;;
+    frag)      ui_t reason_frag ;;
+    badheader) ui_t reason_badheader ;;
+    decode30)  ui_t reason_decode30 ;;
+    ext:*)
+      local _a _b
+      _a="${1#ext:}"; _b="${_a#*:}"; _a="${_a%%:*}"
+      printf "$(ui_t reason_ext)" "$_a" "$_b" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
 status_list_label() {
-  local _o
-  _o=$(printf '%s\n' "$1" | tr ',' '\n' | while IFS= read -r _x; do status_label "$_x"; printf '、'; done)
-  printf '%s' "${_o%、}"
+  local _o _sep
+  _sep=$(ui_t list_sep)
+  _o=$(printf '%s\n' "$1" | tr ',' '\n' | while IFS= read -r _x; do status_label "$_x"; printf '%s' "$_sep"; done)
+  printf '%s' "${_o%"$_sep"}"
 }
 action_label() { ui_t "action_$ACTION"; }
 after_label()  { ui_t "after_$AFTER"; }
@@ -911,22 +1014,22 @@ scan_one() {
   [ -n "$kind" ] || kind=$(sniff_kind "$f")
   ext="${f##*.}"; ext=$(printf '%s' "$ext" | tr 'A-Z' 'a-z')
   case "$kind" in
-    noinit)   printf 'BROKEN|缺 init 段（可借头修复，见脚本头 TODO）'; return ;;
-    nomoov)   printf 'BROKEN|缺 moov（拷贝中断/未写完）'; return ;;
-    mp4_frag) printf 'REINDEX|无索引/碎片化'; return ;;
+    noinit)   printf 'BROKEN|noinit'; return ;;
+    nomoov)   printf 'BROKEN|nomoov'; return ;;
+    mp4_frag) printf 'REINDEX|frag'; return ;;
     unknown)
       if ! ffprobe -v error -show_entries format=format_name -of csv=p=0 "$f" 2>/dev/null | grep -q .; then
-        printf 'BROKEN|文件头无法解析'; return
+        printf 'BROKEN|badheader'; return
       fi
       kind="mp4" ;;
   esac
   if [ "$CHECK_DECODE" = "1" ]; then
     err=$(ffmpeg -nostdin -v error -t 30 -i "$f" -f null - 2>&1 | head -3)
-    [ -n "$err" ] && { printf 'BADDECODE|前30秒解码报错'; return; }
+    [ -n "$err" ] && { printf 'BADDECODE|decode30'; return; }
   fi
   if [ -n "$kind" ] && [ "$kind" != "$ext" ]; then
     case "$ext" in m4v|mov) [ "$kind" = "mp4" ] && { printf 'OK|-'; return; } ;; esac
-    printf 'EXT|后缀 .%s 实际 %s' "$ext" "$kind"
+    printf 'EXT|ext:%s:%s' "$ext" "$kind"
   else printf 'OK|-'; fi
 }
 
@@ -979,16 +1082,16 @@ engine_scan() {
   local list f res status reason k=0 n_ok=0 n_re=0 n_ext=0 n_dec=0 n_broken=0 n_weird=0 total st cnt
   report_path
   if ! list=$(collect_files "$DIR" "$DEPTH"); then
-    echo "扫描中止：临时文件创建不出来。清一下临时目录，或把 TMPDIR 指到可写位置"
+    ui_t scan_aborted; echo
     return 1
   fi
   total=$(tr -cd '\0' < "$list" | wc -c | tr -d ' ')
   mkdir -p "$(dirname "$REPORT")" 2>/dev/null
   : > "$REPORT"
-  echo "目录: $(short_dir "$DIR")"
-  echo "候选文件: ${total} 个（$(depth_label)）"
+  printf "$(ui_t scan_dir)\n" "$(short_dir "$DIR")"
+  printf "$(ui_t scan_candidates)\n" "$total" "$(depth_label)"
   if [ "$total" = "0" ]; then rm -f "$list"; return 1; fi
-  echo; echo "========== 扫描（只读，不改文件） =========="
+  echo; echo "$(ui_t scan_banner)"
   # 先一次性读完所有文件的容器类型（1 次 python），再逐文件分类。
   # python 挂掉也不影响正确性：kinds 为空时 scan_one 会回退到单文件 sniff_kind。
   local kinds_file; kinds_file=$(mktemp "$VF_TMPDIR/kinds.XXXXXX") || kinds_file=""
@@ -1003,7 +1106,7 @@ engine_scan() {
     # 文件名含换行/制表符会把 TSV 报告拆行（后续永远对不上），跳过并明确告知
     case "$f" in
       *$'\n'*|*$'\t'*)
-        n_weird=$((n_weird+1)); printf '  %s 跳过（文件名含换行/制表符）: %s\n' "$S_WARN" "$f"; continue ;;
+        n_weird=$((n_weird+1)); printf "$(ui_t scan_skip_weird)\n" "$S_WARN" "$f"; continue ;;
     esac
     k=$((k+1)); res=$(scan_one "$f" "$kind_hint")
     status="${res%%|*}"; reason="${res#*|}"
@@ -1015,13 +1118,13 @@ engine_scan() {
     if [ -t 1 ]; then
       printf '\r  [%d/%d] %3d%%  %-9s %-46.46s' "$k" "$total" $((k*100/total)) "$(status_short "$status")" "$(basename "$f")"
     else
-      { [ $((k % 10)) = 0 ] || [ "$k" = "$total" ]; } && printf '  [%d/%d] %s\n' "$k" "$total" "$(basename "$f")"
+      { [ $((k % 10)) = 0 ] || [ "$k" = "$total" ]; } && printf "$(ui_t scan_progress)\n" "$k" "$total" "$(basename "$f")"
     fi
   done < "$list"
   [ -n "$kinds_file" ] && { exec 3<&-; rm -f "$kinds_file"; }
   [ -t 1 ] && printf '\n'
   rm -f "$list"
-  echo; echo "扫描结果："
+  echo; echo "$(ui_t scan_results)"
   # 零值不显示；状态名用界面词（不甩 REINDEX / EXT 这种内部码）
   local _c _n
   for st in OK REINDEX EXT BADDECODE BROKEN; do
@@ -1034,20 +1137,21 @@ engine_scan() {
     esac
     [ "${_c:-0}" -gt 0 ] || continue
     _n=$(printf '%s' "$(status_label "$st")" | awk '{print length($0)}')
-    printf '  %-18s %3d 个   %s\n' "$(status_label "$st")" "$_c" "$(ui_t "hint_$st")"
+    printf "$(ui_t scan_cat_row)\n" "$(status_label "$st")" "$_c" "$(ui_t "hint_$st")"
   done
-  [ "${n_ok:-0}${n_re:-0}${n_ext:-0}${n_dec:-0}${n_broken:-0}" = "00000" ] && echo "  （没有扫描到可处理的文件）"
+  [ "${n_ok:-0}${n_re:-0}${n_ext:-0}${n_dec:-0}${n_broken:-0}" = "00000" ] && echo "$(ui_t scan_empty)"
   if [ "$n_weird" -gt 0 ]; then
     echo
-    echo "  ${S_WARN} ${n_weird} 个文件名含换行/制表符，已跳过（报告格式装不下这种名字）"
-    echo "     建议先把这些文件的换行去掉，再重新扫描"
+    printf "$(ui_t scan_weird_warn)\n" "$S_WARN" "$n_weird"
+    echo "$(ui_t scan_weird_hint)"
   fi
   echo
   for st in BROKEN BADDECODE EXT REINDEX; do
     cnt=$(grep -ac "^$st" "$REPORT" 2>/dev/null); cnt=${cnt:-0}
     [ "$cnt" = "0" ] && continue
-    echo "$(status_label "$st")（${cnt} 个）："
+    printf "$(ui_t scan_cat_hdr)\n" "$(status_label "$st")" "$cnt"
     # 一行一个：文件名 — 原因。不带目录（目录已经在上面说过了），太长的名字中间省略
+    # python 只做「缩略 + 拆列」，reason 的翻译留给 bash（要在当前语言表里查）
     grep -a "^$st" "$REPORT" | head -8 | python3 -c '
 import sys, unicodedata
 def w(s):
@@ -1060,13 +1164,19 @@ for line in sys.stdin:
     f = line.rstrip().split(chr(9))
     if len(f) < 3: continue
     name = short(f[2].rsplit("/", 1)[-1])
-    reason = f[1] if len(f) > 1 and f[1] not in ("-", "") else ""
-    print("  · " + name + ("  — " + reason if reason else ""))
-'
-    [ "$cnt" -gt 8 ] && echo "  …还有 $((cnt-8)) 个"
+    reason = f[1] if f[1] not in ("-", "") else ""
+    print(name + chr(9) + reason)
+' | while IFS=$'\t' read -r _nm _rs; do
+      if [ -n "$_rs" ]; then
+        printf '  · %s  — %s\n' "$_nm" "$(reason_label "$_rs")"
+      else
+        printf '  · %s\n' "$_nm"
+      fi
+    done
+    [ "$cnt" -gt 8 ] && printf "$(ui_t scan_more)\n" "$((cnt-8))"
     echo
   done
-  echo "报告: $(short_dir "$REPORT")"
+  printf "$(ui_t scan_report)\n" "$(short_dir "$REPORT")"
 }
 
 # ============================================================
@@ -1606,7 +1716,7 @@ rename_flow() {
   # 不用退出去重设规则，就地改完再看一遍
   while true; do
     show_plan || return 0
-    ui_pick "确认改名" "执行改名" "在编辑器里微调" "取消" || return 0
+    ui_pick "确认改名" "执行改名" "在编辑器里微调" "$(ui_t ui_cancel)" || return 0
     case "$PICK_IDX" in
       0) apply_plan; return 0 ;;
       1) if edit_plan; then PLAN_EDITED=1; echo; else :; fi ;;
@@ -1774,7 +1884,7 @@ pick_dir() {
   fi
   disp+=("手动输入 / 拖入路径")
   pathes+=("")
-  disp+=("返回")
+  disp+=("$(ui_t ui_back)")
 
   hr
   UI_COLHEAD="$(printf '%s\t%s' '项' '当前' | two_col)"
@@ -2041,7 +2151,7 @@ choose_scope() {
     opts+=("只处理「$(status_label "$st")」（${n} 个）"); ids+=("$st")
   done
   opts+=("手动挑文件（可多选）"); ids+=("PICK")
-  opts+=("返回"); ids+=("BACK")
+  opts+=("$(ui_t ui_back)"); ids+=("BACK")
 
   hr
   ui_pick "处理范围" "${opts[@]}" || return 1
@@ -2088,7 +2198,7 @@ do_process() {
     echo
     echo "  ${S_WARN} ${miss} 个路径已失效（报告过期：文件可能被改名或删除）"
     echo "     继续处理会自动跳过它们，但统计会不准；建议先重新扫描"
-    ui_pick "怎么办" "现在重新扫描" "继续（跳过失效的）" "返回" || return
+    ui_pick "怎么办" "现在重新扫描" "继续（跳过失效的）" "$(ui_t ui_back)" || return
     case "${PICK_IDX}" in
       0) engine_scan; pause_; return ;;
       2) return ;;
@@ -2114,14 +2224,14 @@ do_process() {
     echo "  ${S_WARN} 当前设置：处理【成功】的文件会删除源文件，删了找不回来"
     echo "     处理失败的文件会保留 —— 避免修不好的片子彻底消失"
     read -r -p "  确认请完整输入 DELETE（其他任意输入即取消）: " yn || true
-    [ "$yn" = "DELETE" ] || { echo "已取消"; return; }
+    [ "$yn" = "DELETE" ] || { echo "$(ui_t ui_cancelled)"; return; }
   else
-    ui_pick "确认" "开始处理" "取消" || { echo "已取消"; return; }
-    [ "${PICK_IDX}" = "0" ] || { echo "已取消"; return; }
+    ui_pick "确认" "开始处理" "$(ui_t ui_cancel)" || { echo "$(ui_t ui_cancelled)"; return; }
+    [ "${PICK_IDX}" = "0" ] || { echo "$(ui_t ui_cancelled)"; return; }
   fi
   engine_process
   echo
-  ui_pick "处理完了，接下来" "顺手整理文件名" "返回主菜单" || return 0
+  ui_pick "处理完了，接下来" "顺手整理文件名" "$(ui_t ui_back_main)" || return 0
   [ "$PICK_IDX" = "0" ] && rename_menu
 }
 
@@ -2133,14 +2243,14 @@ scan_and_offer() {
   cnt=$(awk -F'\t' -v s="$STATUSES" 'BEGIN{n=split(s,a,","); for(i=1;i<=n;i++) w[a[i]]=1} w[$1]{c++} END{print c+0}' "$REPORT" 2>/dev/null)
   echo
   if [ "${cnt:-0}" -eq 0 ]; then
-    echo "  当前范围（$(status_list_label "$STATUSES")）里没有需要处理的文件。"
+    printf "$(ui_t offer_no_files)\n" "$(status_list_label "$STATUSES")"
     pause_; return 0
   fi
-  echo "  其中当前设置（$(status_list_label "$STATUSES")）要处理 ${cnt} 个。"
-  ui_pick "下一步" \
-    "选处理范围，开始处理" \
-    "先看明细 — 看看每个坏在哪" \
-    "返回主菜单" || return 0
+  printf "$(ui_t offer_count)\n" "$cnt" "$(status_list_label "$STATUSES")"
+  ui_pick "$(ui_t offer_title)" \
+    "$(ui_t offer_scope)" \
+    "$(ui_t offer_detail)" \
+    "$(ui_t ui_back_main)" || return 0
   case "$PICK_IDX" in 0) do_process ;; 1) menu_detail ;; esac
 }
 
@@ -2162,7 +2272,7 @@ menu_detail() {
     opts+=("$(status_label "$st")（${cnt} 个）"); ids+=("$st")
   done
   [ "${#opts[@]}" -eq 0 ] && { echo "  报告是空的"; pause_; return; }
-  opts+=("返回"); ids+=("BACK")
+  opts+=("$(ui_t ui_back)"); ids+=("BACK")
   UI_COLHEAD=""
   ui_pick "看哪一类" "${opts[@]}" || return 0
   st="${ids[$PICK_IDX]:-BACK}"
@@ -2204,7 +2314,7 @@ retry_failed() {
   local log; log=$(proc_log_path)
   [ -s "$log" ] || { echo "没有失败记录"; pause_; return; }
   echo; echo "失败记录:"; grep -a '^FAIL' "$log" | awk -F'|' '{n=$2; sub(/.*\//,"",n); printf "  %s — %s\n", n, $3}' | head -20
-  ui_pick "重跑处理" "重跑（按上次失败清单）" "取消" || return
+  ui_pick "重跑处理" "重跑（按上次失败清单）" "$(ui_t ui_cancel)" || return
   [ "$PICK_IDX" = "0" ] && do_process
 }
 
@@ -2276,7 +2386,7 @@ cleanup_menu() {
       CONF)     echo "    · 配置文件（下次启动要重新选目录）" ;;
     esac
   done
-  ui_pick "确认删除" "删除" "取消" || { echo "  已取消"; return 0; }
+  ui_pick "确认删除" "删除" "$(ui_t ui_cancel)" || { echo "  已取消"; return 0; }
   [ "$PICK_IDX" = "0" ] || { echo "  已取消"; return 0; }
 
   for p in "${sel[@]}"; do
@@ -2307,7 +2417,7 @@ more_menu() {
       "返回上级" || return 0
     case "$PICK_IDX" in
       0) retry_failed ;;
-      1) ui_pick "撤销上次改名" "撤销（把文件名改回去）" "取消" || continue
+      1) ui_pick "撤销上次改名" "撤销（把文件名改回去）" "$(ui_t ui_cancel)" || continue
          [ "$PICK_IDX" = "0" ] && { undo_rename; pause_; } ;;
       2) show_paths; pause_ ;;
       3) cleanup_menu ;;
@@ -2468,7 +2578,7 @@ EOF
     1) [ -n "$DIR" ] || { echo "先选目录"; continue; }
        # 扫描耗时且会覆盖上次结果，先问一句
        if [ -s "$REPORT" ]; then
-         ui_pick "重新扫描" "开始扫描（会覆盖上次结果）" "取消" || continue
+         ui_pick "重新扫描" "开始扫描（会覆盖上次结果）" "$(ui_t ui_cancel)" || continue
          [ "$PICK_IDX" = "0" ] || continue
        fi
        scan_and_offer ;;
