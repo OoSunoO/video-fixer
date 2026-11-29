@@ -594,6 +594,13 @@ for line in sys.stdin.read().split("\n"):
 }
 
 status_label() { ui_t "status_$1"; }
+# 逗号分隔的状态码列表 → 中文顿号列表。
+# 注意 printf 必须带 \n：tr 拆行后最后一行没有换行符，while read 会把它丢掉。
+status_list_label() {
+  local _o
+  _o=$(printf '%s\n' "$1" | tr ',' '\n' | while IFS= read -r _x; do status_label "$_x"; printf '、'; done)
+  printf '%s' "${_o%、}"
+}
 action_label() { ui_t "action_$ACTION"; }
 after_label()  { ui_t "after_$AFTER"; }
 rename_label() { ui_t "rename_$RENAME_MODE"; }
@@ -1961,12 +1968,12 @@ choose_scope() {
   PICKLIST=""
   SCOPE_STATUSES="$STATUSES"
   n=$(awk -F'\t' -v s="$STATUSES" 'BEGIN{k=split(s,a,","); for(i=1;i<=k;i++) w[a[i]]=1} w[$1]{c++} END{print c+0}' "$REPORT")
-  opts=("按当前设置（${STATUSES}）— ${n} 个"); ids=("CUR")
+  opts=("按当前设置（$(status_list_label "$STATUSES")）— ${n} 个"); ids=("CUR")
   allst=(REINDEX EXT BADDECODE BROKEN)
   for st in "${allst[@]}"; do
     n=$(grep -ac "^$st" "$REPORT" 2>/dev/null); n=${n:-0}
     [ "$n" -gt 0 ] || continue
-    opts+=("只处理 ${st}（${n} 个）— $(status_label "$st")"); ids+=("$st")
+    opts+=("只处理「$(status_label "$st")」（${n} 个）"); ids+=("$st")
   done
   opts+=("手动挑文件（可多选）"); ids+=("PICK")
   opts+=("返回"); ids+=("BACK")
@@ -2061,14 +2068,10 @@ scan_and_offer() {
   cnt=$(awk -F'\t' -v s="$STATUSES" 'BEGIN{n=split(s,a,","); for(i=1;i<=n;i++) w[a[i]]=1} w[$1]{c++} END{print c+0}' "$REPORT" 2>/dev/null)
   echo
   if [ "${cnt:-0}" -eq 0 ]; then
-    _sl0=$(printf '%s\n' "$STATUSES" | tr ',' '\n' | while IFS= read -r _s; do status_label "$_s"; printf '、'; done)
-    _sl0="${_sl0%、}"
-    echo "  当前范围（${_sl0}）里没有需要处理的文件。"
+    echo "  当前范围（$(status_list_label "$STATUSES")）里没有需要处理的文件。"
     pause_; return 0
   fi
-  _sl=$(printf '%s\n' "$STATUSES" | tr ',' '\n' | while IFS= read -r _s; do status_label "$_s"; printf '、'; done)
-  _sl="${_sl%、}"
-  echo "  其中当前设置（${_sl}）要处理 ${cnt} 个。"
+  echo "  其中当前设置（$(status_list_label "$STATUSES")）要处理 ${cnt} 个。"
   ui_pick "下一步" \
     "选处理范围，开始处理" \
     "先看明细 — 看看每个坏在哪" \
