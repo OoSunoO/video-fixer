@@ -1,73 +1,97 @@
 # vhs 录制脚本 —— 生成 README 顶部的演示 GIF
 #
 # 前置：
-#   brew install vhs ffmpeg      # 约 26 MB
-#   ./scripts/make-demo.sh       # 生成 demo 视频（纯合成）
+#   brew install vhs ffmpeg        # 约 26 MB
+#   ./scripts/make-demo.sh /tmp/vfdemo
 #
 # 用法：
-#   vhs demo.tape                # 输出 demo.gif
+#   cd <仓库目录>
+#   ./scripts/record-demo.sh        # 一步生成 demo.gif
 #
-# 注意：录制的是 demo 目录里合成的假视频，不含任何真实文件。
+# 录的是 /tmp/vfdemo 里 ffmpeg 合成的假视频，不含任何真实文件。
 
 Output demo.gif
 
 Set FontSize 14
 Set FontFamily "Menlo, Monaco, monospace"
 Set Width 1000
-Set Height 640
+Set Height 620
 Set Padding 16
 Set MarginFill "#1e1e2e"
 Set Theme "Catppuccin Mocha"
 Set TypingSpeed 60ms
 Set Shell "bash"
 
-# 进入 demo 目录的上级，让 vf 从「选目录」开始
+# vf 的配置外部注入，跳过「选目录」直接看扫描
 Hide
-Type "cd /tmp/vfdemo"
+Type "export VF_CONF=/tmp/vfdemo/cfg VF_CACHE=/tmp/vfdemo/cache"
 Enter
 Type "clear"
 Enter
 Show
 
-# 启动
-Type "./vf"
+# 启动：进入主菜单，已经选好目录
+Type "vf"
+Enter
+Sleep 2s
+
+# 注意：vhs 跑的是真 TTY，vf 会走 fzf 分支。
+# 在那里数字键是「搜索词」不是「菜单项编号」，必须用方向键。
+# vhs 的 Down 有时送不到 fzf，用 Ctrl+N 更可靠。
+
+# 第 2 项「重新扫描」
+Ctrl+N
+Sleep 400ms
+Enter
+Sleep 4.5s
+
+# 第 3 项「看结果明细」
+Ctrl+N
+Sleep 300ms
+Ctrl+N
+Sleep 300ms
+Enter
+Sleep 1s
+Enter
+Sleep 3.5s
+
+# 退出明细
+Escape
+Sleep 800ms
+
+
+# 第 6 项「设置」，看一眼智能模式
+Ctrl+N
+Sleep 250ms
+Ctrl+N
+Sleep 250ms
+Ctrl+N
+Sleep 250ms
+Ctrl+N
+Sleep 250ms
+Ctrl+N
+Sleep 250ms
 Enter
 Sleep 1.5s
-
-# 选目录（菜单第 1 项，fzf 里回车确认当前项）
-Type "1"
-Enter
-Sleep 800ms
-Enter
-Sleep 2.5s
-
-# 等扫描完成，停在结果页
-Sleep 3s
-
-# 看明细：展示「每个文件坏在哪」
-Type "3"
-Enter
-Sleep 800ms
-Enter
-Sleep 3s
-
-# 回主菜单，进设置演示「智能模式」
 Escape
-Sleep 500ms
-Type "6"
-Enter
-Sleep 800ms
+Sleep 700ms
 Escape
-Sleep 500ms
+Sleep 700ms
 
-# 开始处理（dry-run 之前会先给确认页，这里停在确认页就结束，不真跑）
-Type "4"
+# 收尾：第 8 项「退出」
+Ctrl+N
+Sleep 300ms
+Ctrl+N
+Sleep 300ms
+Ctrl+N
+Sleep 300ms
+Ctrl+N
+Sleep 300ms
+Ctrl+N
+Sleep 300ms
+Ctrl+N
+Sleep 300ms
+Ctrl+N
+Sleep 300ms
 Enter
-Sleep 3s
-
-# 收尾：退出
-Escape
-Sleep 400ms
-Type "8"
-Enter
-Sleep 800ms
+Sleep 1s

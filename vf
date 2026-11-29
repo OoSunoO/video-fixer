@@ -2061,10 +2061,14 @@ scan_and_offer() {
   cnt=$(awk -F'\t' -v s="$STATUSES" 'BEGIN{n=split(s,a,","); for(i=1;i<=n;i++) w[a[i]]=1} w[$1]{c++} END{print c+0}' "$REPORT" 2>/dev/null)
   echo
   if [ "${cnt:-0}" -eq 0 ]; then
-    echo "  当前范围（${STATUSES}）里没有需要处理的文件。"
+    _sl0=$(printf '%s\n' "$STATUSES" | tr ',' '\n' | while IFS= read -r _s; do status_label "$_s"; printf '、'; done)
+    _sl0="${_sl0%、}"
+    echo "  当前范围（${_sl0}）里没有需要处理的文件。"
     pause_; return 0
   fi
-  echo "  其中当前设置（${STATUSES}）要处理 ${cnt} 个。"
+  _sl=$(printf '%s\n' "$STATUSES" | tr ',' '\n' | while IFS= read -r _s; do status_label "$_s"; printf '、'; done)
+  _sl="${_sl%、}"
+  echo "  其中当前设置（${_sl}）要处理 ${cnt} 个。"
   ui_pick "下一步" \
     "选处理范围，开始处理" \
     "先看明细 — 看看每个坏在哪" \
