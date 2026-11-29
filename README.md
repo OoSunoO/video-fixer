@@ -1,5 +1,10 @@
 # video-fixer
 
+[![check](https://github.com/OoSunoO/video-fixer/actions/workflows/check.yml/badge.svg)](https://github.com/OoSunoO/video-fixer/actions/workflows/check.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#已知限制)
+[![bash](https://img.shields.io/badge/bash-3.2%2B-4EAA25.svg)](#已知限制)
+
 > 帮你看清一堆视频里哪些是坏的、哪些能救、怎么救。
 
 网上下载的视频经常「能读但播不了」——双击能打开，播放器却卡住或者报错。多数时候文件本身没坏，坏的是**索引**：视频被切成碎片存下来，播放器找不到该从哪儿开始读。

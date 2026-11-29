@@ -1,0 +1,28 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  gate:
+    # 必须是 macOS：vf 用了 BSD 的 stat -f，测试里的伪终端依赖 BSD script
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 装依赖
+        run: |
+          brew install ffmpeg fzf shellcheck
+
+      - name: 确认环境
+        run: |
+          echo "bash: $(bash --version | head -1)"
+          echo "ffmpeg: $(ffmpeg -version | head -1)"
+          echo "fzf: $(fzf --version)"
+          echo "shellcheck: $(shellcheck --version | grep version: | head -1)"
+
+      - name: 四层硬栅栏
+        run: ./vf-check
