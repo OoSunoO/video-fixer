@@ -6,12 +6,26 @@ on:
   pull_request:
   workflow_dispatch:
 
+# 同一分支连推多次时，取消还没跑完的旧任务
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   gate:
     # 必须是 macOS：vf 用了 BSD 的 stat -f，测试里的伪终端依赖 BSD script
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Homebrew 的 ffmpeg 包很大，缓存下载物能省掉大部分时间
+      - name: 缓存 Homebrew 下载
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew/downloads
+          key: brew-${{ runner.os }}-${{ hashFiles('.github/workflows/check.yml') }}
+          restore-keys: |
+            brew-${{ runner.os }}-
 
       - name: 装依赖
         run: |
