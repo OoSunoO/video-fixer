@@ -464,29 +464,32 @@ t_render(){
 t_i18n(){
   echo "${Y}── i18n（中英切换）──${Z}"
   local d="$T/i18"; mkdir -p "$d"
-  # 不写 LANG_UI，靠系统 locale 决定
-  printf "DIR='%s'\nDEPTH=1\nSTATUSES='REINDEX,EXT,BROKEN'\nAFTER=keep\nACTION=rename\n" "$d" > "$VF_CONF"
-  rm -f "$VF_CACHE"/scan-*.tsv "$VF_CACHE"/plan-*.tsv 2>/dev/null
+  # 一律用配置里的 LANG_UI 驱动，不依赖系统装了哪套 locale
+  # （GitHub 的 macOS runner 就没有 zh_CN.UTF-8，靠 LANG 的测试会在那挂）
+  _i18n_conf(){ printf "DIR='%s'\nDEPTH=1\nSTATUSES='REINDEX,EXT,BROKEN'\nAFTER=keep\nACTION=rename\n%b" "$d" "$1" > "$VF_CONF"; }
 
-  local oe; oe=$(printf '8\n' | LANG=en_US.UTF-8 "$TOOL" 2>&1)
+  _i18n_conf "LANG_UI=en\n"
+  local oe; oe=$(printf '8\n' | "$TOOL" 2>&1)
   has   "英文菜单标题"           "$oe" "Main menu"
   has   "英文菜单项"             "$oe" "Pick folder"
   has   "英文退出语"             "$oe" "Originals are safe"
   hasnt "英文界面无未翻译标记"   "$oe" "⟦"
 
-  local oz; oz=$(printf '8\n' | LANG=zh_CN.UTF-8 "$TOOL" 2>&1)
+  _i18n_conf "LANG_UI=zh\n"
+  local oz; oz=$(printf '8\n' | "$TOOL" 2>&1)
   has   "中文菜单标题"           "$oz" "主菜单"
   has   "中文退出语"             "$oz" "原片都在"
   hasnt "中文界面无未翻译标记"   "$oz" "⟦"
 
-  # 配置里的 LANG_UI 优先级高于系统 locale
-  printf "DIR='%s'\nDEPTH=1\nSTATUSES='REINDEX'\nAFTER=keep\nACTION=rename\nLANG_UI=en\n" "$d" > "$VF_CONF"
-  local oc; oc=$(printf '8\n' | LANG=zh_CN.UTF-8 "$TOOL" 2>&1)
-  has "LANG_UI=en 压过系统 locale" "$oc" "Main menu"
+  # --lang 优先级高于配置文件
+  _i18n_conf "LANG_UI=zh\n"
+  local oc; oc=$(printf '8\n' | "$TOOL" --lang en 2>&1)
+  has "--lang 压过配置里的 LANG_UI" "$oc" "Main menu"
 
-  # 检测不到 locale 时默认英文（新装的机器常见）
+  # 配置不写 LANG_UI 且环境无 locale 时，默认英文
+  printf "DIR='%s'\nDEPTH=1\nSTATUSES='REINDEX'\nAFTER=keep\nACTION=rename\n" "$d" > "$VF_CONF"
   local on; on=$(printf '8\n' | env -u LANG -u LC_ALL -u LC_MESSAGES "$TOOL" 2>&1)
-  has "无 locale 时默认英文" "$on" "Main menu"
+  has "无 locale 无配置时默认英文" "$on" "Main menu"
 }
 
 # ============================================================
