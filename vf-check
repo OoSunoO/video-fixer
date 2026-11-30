@@ -10,7 +10,7 @@ bad()  { printf '  \033[31m✗ %s\033[0m\n' "$1"; fail=1; }
 ok()   { printf '  \033[32m✓ %s\033[0m\n' "$1"; }
 
 # ── 1. 语法 ────────────────────────────────────────────────
-step "1/4  语法（bash -n）"
+step "1/7  语法（bash -n）"
 if bash -n vf 2>/tmp/vfcheck.$$; then
   ok "vf 语法正确"
 else
@@ -20,7 +20,7 @@ fi
 rm -f /tmp/vfcheck.$$
 
 # ── 2. shellcheck ──────────────────────────────────────────
-step "2/4  静态检查（shellcheck）"
+step "2/7  静态检查（shellcheck）"
 if ! command -v shellcheck >/dev/null 2>&1; then
   printf '  \033[33m! 没装 shellcheck，跳过（brew install shellcheck）\033[0m\n'
 else
@@ -38,7 +38,7 @@ else
 fi
 
 # ── 3. 自定义规则：$变量 紧跟中文 ──────────────────────────
-step "3/4  规则检查（\$变量 紧跟中文）"
+step "3/7  规则检查（\$变量 紧跟中文）"
 adj=$(python3 - <<'PY'
 import re
 bad = []
@@ -59,7 +59,43 @@ else
   bad "这些行 \$变量 后面直接跟中文（会被并进变量名）：第 $adj 行"
 fi
 
-# ── 4. i18n 自检：每个 key 两种语言都要有值、无制表符、无换行 ──
+# ── 4. i18n key 集合：i18n_zh / i18n_en 必须一一对应 ───────
+# 只补一边不会缺值（i18n_load 先铺中文再用英文覆盖，缺的一边静默回退），
+# 界面看着「没坏」其实是漏翻。这里直接对两份函数定义做 diff。
+step "4/7  i18n key 集合（zh / en 一一对应）"
+if out=$(python3 - "$PWD/vf" <<'PYKEYS'
+import re, sys
+src = open(sys.argv[1], encoding='utf-8').read()
+
+def keys(fn):
+    m = re.search(r'^%s\(\)[^\n]*\{\n(.*?)^\}' % fn, src, re.S | re.M)
+    if not m:
+        print('    vf 里找不到 %s() 函数' % fn)
+        sys.exit(2)
+    return set(re.findall(r'^\s*(M_[A-Za-z0-9_]+)=', m.group(1), re.M))
+
+zh, en = keys('i18n_zh'), keys('i18n_en')
+bad = 0
+for k in sorted(zh - en):
+    print('    i18n_en 缺 key: %s' % k[2:])
+    bad += 1
+for k in sorted(en - zh):
+    print('    i18n_zh 缺 key: %s' % k[2:])
+    bad += 1
+if bad:
+    sys.exit(1)
+print('%d 个 key 两种语言都定义了' % len(zh))
+PYKEYS
+); then
+  printf '  ✓ %s\n' "$out"
+else
+  printf '  ✗ i18n key 集合不一致（漏翻会静默回退，必须两边都补）\n'
+  printf '%s\n' "$out" | sed 's/^/  /'
+  fail=$((fail+1))
+fi
+
+# ── 5. i18n 自检：每个 key 两种语言都要有值、无制表符、无换行 ──
+step "5/7  i18n 自检（值 / 制表符 / 换行）"
 if out=$(./vf --selftest 2>&1); then
   printf '  ✓ i18n 自检通过（%s）\n' "$(printf '%s' "$out" | grep -o '[0-9]* 个 key' | head -1)"
 else
@@ -68,9 +104,10 @@ else
   fail=$((fail+1))
 fi
 
-# ── 5. 内嵌 Python 语法 ────────────────────────────────────
+# ── 6. 内嵌 Python 语法 ────────────────────────────────────
 # vf 里嵌了 python3 heredoc 和 python3 -c，bash -n 看不见它们。
 # 曾经有一段 Python 语法坏了却一路过关，功能整块崩溃才被发现。
+step "6/7  内嵌 Python 语法"
 if out=$(python3 - "$PWD/vf" <<'PYCHK'
 import re, sys, ast
 src = open(sys.argv[1], encoding='utf-8').read()
@@ -104,8 +141,8 @@ else
   fail=$((fail+1))
 fi
 
-# ── 6. 测试 ────────────────────────────────────────────────
-step "4/4  测试（vf-test）"
+# ── 7. 测试 ────────────────────────────────────────────────
+step "7/7  测试（vf-test）"
 if [ ! -x ./vf-test ]; then
   bad "vf-test 不存在或不可执行"
 else

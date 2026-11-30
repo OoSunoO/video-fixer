@@ -97,10 +97,17 @@ conf(){
   # 「重新扫描」在有旧报告时会先要求确认；测试要稳定，每次改配置都从「无报告」开始
   rm -f "$VF_CACHE"/scan-*.tsv "$VF_CACHE"/plan-*.tsv 2>/dev/null
 }
+# 每组开头重置配置：语言等设置会写进 config，跨组残留会让后一组跑在意外语言下。
+# 基准配置固定 LANG_UI=zh，断言里的中文文案就不受系统装没装中文 locale 影响。
+reset_conf(){
+  printf "DIR=''\nDEPTH=1\nSTATUSES='REINDEX,EXT'\nAFTER=keep\nACTION=rename\nLANG_UI=zh\n" > "$VF_CONF"
+  rm -f "$VF_CACHE"/scan-*.tsv "$VF_CACHE"/plan-*.tsv 2>/dev/null
+}
 run(){ printf '%s\n' "$1" | "$TOOL" 2>&1; }
 
 # ============================================================
 t_scan(){
+  reset_conf
   echo "${Y}── scan ──${Z}"
   local o d="$T/s1"
   mkscene "$d"
@@ -153,6 +160,7 @@ t_scan(){
 
 # ============================================================
 t_process(){
+  reset_conf
   echo "${Y}── process ──${Z}"
   local o d="$T/p1"; rm -rf "$d"; mkdir -p "$d"
   cp "$T/fix/frag.mp4" "$d/a.mp4"
@@ -199,6 +207,7 @@ t_process(){
 
 # ============================================================
 t_ui(){
+  reset_conf
   echo "${Y}── ui ──${Z}"
   local o d="$T/u1"; mkscene "$d"; conf "$d" 1 REINDEX move
   o=$(run '8')
@@ -232,8 +241,8 @@ t_ui(){
   hasnt "主菜单不再顶「递归」" "$o" "递归"
   hasnt "主菜单不再显示设置快照" "$o" "设置  REINDEX"
   has "设置菜单里显示扫描范围白话" "$(run '6
-8
-8')" "含 1 层子文件夹"
+9
+9')" "含 1 层子文件夹"
   # 两列要有列头，否则用户不知道右列是什么
   has "主菜单有列头-操作" "$o" "操作"
   has "主菜单有列头-当前" "$o" "当前"
@@ -242,16 +251,21 @@ t_ui(){
 8')" "当前"
 
   o=$(run '6
-8
-8')
+9
+9')
   has "设置第 4 项是扫描范围" "$o" "4) 扫描范围"
   hasnt "设置里不出现「递归层数」" "$o" "递归层数"
+  # 界面语言插在返回之前：8=界面语言、9=返回（返回必须仍在末位）
+  eq "设置菜单共 9 项" "9" "$(printf '%s\n' "$o" | awk '/^  设置$/{f=1;next} f&&/^    [0-9]+\) /{n++;next} f&&n{exit} END{print n+0}')"
+  has "设置第 8 项是界面语言" "$o" "8) 界面语言"
+  has "返回仍在末位（第 9 项）" "$o" "9) 返回上级"
+  hasnt "返回不再占第 8 项" "$o" "8) 返回上级"
 
   o=$(run '6
 4
 1
-8
-8')
+9
+9')
   has "扫描范围可改为只看当前" "$o" "已设为：只看当前文件夹"
   has "配置已写入 DEPTH=0" "$(grep '^DEPTH' "$VF_CONF")" "DEPTH=0"
 
@@ -263,13 +277,14 @@ t_ui(){
   o=$(run '6
 5
 1
-8
-8')
+9
+9')
   has "输出目录走选项" "$o" "输出目录"
 }
 
 # ============================================================
 t_safety(){
+  reset_conf
   echo "${Y}── safety ──${Z}"
   local o d="$T/sf"; rm -rf "$d"; mkdir -p "$d"
   cp "$T/fix/frag.mp4" "$d/a.mp4"
@@ -302,6 +317,7 @@ DELETE2
 
 # ============================================================
 t_polish(){
+  reset_conf
   echo "${Y}── polish（缩略 / 清单 / 预览）──${Z}"
   local d="$T/pl"; mkdir -p "$d/sub"
   conf "$d" 1 REINDEX move
@@ -336,8 +352,8 @@ t_polish(){
   local o3; o3=$(run '6
 1
 1
-8
-8')
+9
+9')
   has "状态多选后列中文清单" "$o3" "要处理这 1 类：无索引/碎片化"
   hasnt "状态清单不出现内部码" "$o3" "要处理这 1 类：REINDEX"
 
@@ -391,6 +407,7 @@ t_polish(){
 # 不截图断言——fzf 用备用屏幕，抓不到画面。改成断言副作用：
 # 一路点下来，扫描报告必须真的被删掉；哪一步没生效，文件就还在。
 t_tty(){
+  reset_conf
   echo "${Y}── tty（伪终端跑 fzf 真实路径）──${Z}"
   if ! command -v script >/dev/null 2>&1; then
     echo "  ${D}(跳过：本机没有 script 命令)${Z}"; return
@@ -439,9 +456,10 @@ t_tty(){
 }
 
 t_render(){
+  reset_conf
   echo "${Y}── render ──${Z}"
   local o
-  eq "--version 带产品名" "Video Repair Utility  v1.2" "$("$TOOL" --version)"
+  eq "--version 带产品名" "Video Repair Utility  v1.3" "$("$TOOL" --version)"
 
   conf "$T/fix" 0 REINDEX move
   o=$(run '8')
@@ -462,6 +480,7 @@ t_render(){
 
 # ============================================================
 t_i18n(){
+  reset_conf
   echo "${Y}── i18n（中英切换）──${Z}"
   local d="$T/i18"; mkdir -p "$d"
   # 一律用配置里的 LANG_UI 驱动，不依赖系统装了哪套 locale
@@ -490,6 +509,22 @@ t_i18n(){
   printf "DIR='%s'\nDEPTH=1\nSTATUSES='REINDEX'\nAFTER=keep\nACTION=rename\n" "$d" > "$VF_CONF"
   local on; on=$(printf '8\n' | env -u LANG -u LC_ALL -u LC_MESSAGES "$TOOL" 2>&1)
   has "无 locale 无配置时默认英文" "$on" "Main menu"
+
+  # 设置菜单里切语言：8=界面语言 → 1=中文 / 2=English / 3=跟随系统，三态可逆
+  _i18n_conf "LANG_UI=en\n"
+  local om; om=$(printf '6\n8\n1\n9\n8\n' | "$TOOL" 2>&1)
+  has "菜单里切成中文并立刻生效" "$om" "主菜单"
+  has "菜单切语言有回执" "$om" "界面语言已设为：中文"
+  has "config 写入了 LANG_UI=zh" "$(grep '^LANG_UI=' "$VF_CONF")" "LANG_UI=zh"
+
+  # 「跟随系统」= 把 LANG_UI 清空，靠 save_conf 的条件写入让整行消失
+  om=$(printf '6\n8\n3\n9\n8\n' | "$TOOL" 2>&1)
+  eq "选「跟随系统」后 config 不再有 LANG_UI" "0" "$(grep -c '^LANG_UI=' "$VF_CONF" || true)"
+
+  # 环境变量必须压过配置：否则 LANG_UI=zh vf 这种临时覆盖会静默失效
+  _i18n_conf "LANG_UI=en\n"
+  local ov; ov=$(printf '8\n' | LANG_UI=zh "$TOOL" 2>&1)
+  has "环境变量 LANG_UI 压过配置里的 en" "$ov" "主菜单"
 }
 
 # ============================================================

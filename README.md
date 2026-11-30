@@ -106,7 +106,7 @@ Order: preview → confirm each → run.
 
 ### Settings
 
-`6) Settings` covers: which statuses to process, processing mode, where source files go, scan depth, output folder, and whether to verify decoding.
+`6) Settings` covers: which statuses to process, processing mode, where source files go, scan depth, output folder, whether to verify decoding, and the UI language.
 
 ## Configuration
 
@@ -116,11 +116,13 @@ To use it on another machine, copy the whole folder.
 
 ## Interface language
 
-The UI follows your system locale and defaults to English. Override it in `6) Settings`, or per-run:
+The UI follows your system locale and defaults to English. Three ways to set it:
 
-```bash
-./vf --lang zh    # or en
-```
+- **Menu**: `6) Settings` → `8) UI language` → 中文 / English / Follow system. It applies immediately, and "Follow system" clears the saved value
+- **Per run**: `./vf --lang zh` (or `en`)
+- **Config or environment**: `LANG_UI=zh` in the `config` file, or `LANG_UI=zh ./vf`. The environment variable wins over the config file; `--lang` wins over both.
+
+`config` is a machine-written file: every save rewrites it from scratch, so comments and unknown keys are discarded, and values you never set are written back as explicit defaults.
 
 ## Safety
 
