@@ -206,7 +206,8 @@ save_conf() {
     printf 'RENAME_MODE=%q\n' "$RENAME_MODE"
     printf 'REGEX_EXPR=%q\n' "$REGEX_EXPR"; printf 'TEMPLATE=%q\n' "$TEMPLATE"
     printf 'SUGGEST_PATTERNS_B64=%s\n' "$(printf '%s' "$SUGGEST_PATTERNS" | base64 | tr -d '\n')"
-    printf 'LANG_UI=%q\n' "${LANG_UI:-zh}"
+    # 空 = 跟随系统 locale。只有用户在设置里显式选过才写死。
+    [ -n "${LANG_UI:-}" ] && printf 'LANG_UI=%q\n' "$LANG_UI"
   } > "$CONF"
 }
 
@@ -556,6 +557,64 @@ i18n_zh() {
   M_do_start='开始处理'
   M_do_after='处理完了，接下来'
   M_do_after_rename='顺手整理文件名'
+  # engine_process
+  M_ep_out_fail='[中止] 输出目录写不了：%s'
+  M_ep_out_why='  可能原因与对策：'
+  M_ep_out_why1='  1) 这块盘是只读挂载  → 换输出到本地盘（设置 → 路径设置），或把盘挂成读写'
+  M_ep_out_why2='  2) 目标盘已满/无写权限 → 清理空间或换目录'
+  M_ep_out_free='  该位置当前可用：%s'
+  M_ep_nothing='所选范围内没有需要处理的文件。'
+  M_ep_stale='  %s %s 个路径已失效（报告过期：文件可能被改名或删除），这些会跳过'
+  M_ep_stale_hint='     建议退回菜单 2 重新扫描，报告才准确'
+  M_ep_all_stale='没有可处理的文件（路径全部失效，请重新扫描）'
+  M_ep_todo='待处理 %s 个，约 %s MB'
+  M_ep_outdir='输出位置：%s'
+  M_ep_avail='该位置可用：%s'
+  M_ep_nospace='[中止] 输出盘空间不够'
+  M_ep_need='  需要约 %s，可用 %s'
+  M_ep_short='  差约 %s'
+  M_ep_nospace_hint='  对策：换输出目录（设置 → 路径设置），或先清出空间后再跑'
+  M_ep_tmp_fail='[中止] 临时目录不可写：%s'
+  M_ep_tmp_hint='  腾出空间，或把 TMPDIR 指到可写目录后重试'
+  M_ep_banner='========== 处理 =========='
+  M_ep_skip_done='[%s/%s] %-56.56s 已处理过，跳过'
+  M_ep_skip_size='[%s/%s] %-56.56s 已有产物且大小吻合，跳过'
+  M_ep_dupname='    输出重名（别的目录有同名文件），改存为 %s'
+  M_ep_disk_low='[停止] 输出盘只剩 %s MB，不够写下一个文件（约需 %s MB）'
+  M_ep_disk_low_hint='  已完成的 %s 个是好的；腾出空间后重跑会自动跳过已做的。'
+  M_ep_nomoov='    %s 缺索引（moov），ffmpeg 打不开，救不回来'
+  M_ep_badcodec='    %s 编码数据损坏，重封装只是原样搬家——要重编码才能修（画质会降），本工具不做'
+  M_ep_exists='    目标已存在，跳过'
+  M_ep_renamed='    %s 已改名 → %s'
+  M_ep_rename_fail='    %s 改名失败（目录不可写？）'
+  M_ep_try_remux='    不是后缀问题，改为重封装 ...'
+  M_ep_remux_to='    → 重封装为 %s（保持原格式）...'
+  M_ep_partial='    %s 部分恢复  %s（源声明 %s 秒，实际可读 %s 秒）'
+  M_ep_ok='    %s 成功  %s'
+  M_ep_land_fail='    %s 产物落位失败（输出盘写不进去 / 盘被拔了？）'
+  M_ep_verify_fail='    %s 产出但校验没过（前 30 秒解不开，或输出时长为 0）'
+  M_ep_no_output='    %s 没产出文件（源内容可能损坏）'
+  M_ep_reason='      原因: %s'
+  M_ep_try_other='    改试 %s ...'
+  M_ep_partial2='    %s 部分恢复(存为 %s)  %s（源声明 %s 秒，实际可读 %s 秒）'
+  M_ep_ok2='    %s 成功(存为 %s)  %s'
+  M_ep_failed='    %s 失败'
+  M_ep_summary='  本次处理'
+  M_ep_cnt_done='    处理    %s 个（源 %s）'
+  M_ep_cnt_zero='    处理    0 个'
+  M_ep_ok_row='    成功    %s 个（其中部分恢复 %s）'
+  M_ep_ok_row2='    成功    %s 个'
+  M_ep_fail_row='    失败    %s 个'
+  M_ep_skip_row='    跳过    %s 个（已做过）'
+  M_ep_coll_row='    重名    %s 个（改存 -2/-3）'
+  M_ep_other_row='    其他    %s 个（未处理）'
+  M_ep_time_row='    用时    %s（%s/个，%s/s）'
+  M_ep_time_row2='    用时    %s'
+  M_ep_out_row='    成品    %s → %s/'
+  M_ep_src_row='    源文件  → %s/'
+  M_ep_pause='\n  按回车回到菜单 '
+  M_ep_log='日志: %s'
+  M_ep_failed_hdr='  失败的（菜单 7 可以重试）：'
 }
 
 # shellcheck disable=SC2034
@@ -681,6 +740,64 @@ i18n_en() {
   M_do_start='Start processing'
   M_do_after='Done. What next?'
   M_do_after_rename='Tidy up filenames'
+  # engine_process
+  M_ep_out_fail='[abort] Cannot write to the output folder: %s'
+  M_ep_out_why='  Likely causes and fixes:'
+  M_ep_out_why1='  1) Drive mounted read-only -> write to a local disk (Settings -> Paths), or remount rw'
+  M_ep_out_why2='  2) Drive full or no write permission -> free up space or pick another folder'
+  M_ep_out_free='  Available at that location: %s'
+  M_ep_nothing='Nothing to process in the selected scope.'
+  M_ep_stale='  %s %s paths no longer exist (stale report), they will be skipped'
+  M_ep_stale_hint='     Go back to menu 2 and rescan for accurate results'
+  M_ep_all_stale='Nothing to process (all paths are stale, please rescan)'
+  M_ep_todo='%s files to process, about %s MB'
+  M_ep_outdir='Output: %s'
+  M_ep_avail='Available: %s'
+  M_ep_nospace='[abort] Not enough space on the output drive'
+  M_ep_need='  Need about %s, have %s'
+  M_ep_short='  Short by about %s'
+  M_ep_nospace_hint='  Fix: choose another output folder (Settings -> Paths) or free up space first'
+  M_ep_tmp_fail='[abort] Temp folder not writable: %s'
+  M_ep_tmp_hint='  Free up space, or point TMPDIR somewhere writable and retry'
+  M_ep_banner='========== Processing =========='
+  M_ep_skip_done='[%s/%s] %-56.56s already processed, skipping'
+  M_ep_skip_size='[%s/%s] %-56.56s output exists with matching size, skipping'
+  M_ep_dupname='    Duplicate name (same filename in another folder), saving as %s'
+  M_ep_disk_low='[stop] Only %s MB left on the output drive, not enough for the next file (needs ~%s MB)'
+  M_ep_disk_low_hint='  The %s finished files are fine; rerun after freeing space and it will skip them.'
+  M_ep_nomoov='    %s missing index (moov), ffmpeg cannot open it, unrepairable'
+  M_ep_badcodec='    %s codec data is corrupt; remuxing just copies it. Re-encoding would fix it but loses quality. Not supported.'
+  M_ep_exists='    Target already exists, skipping'
+  M_ep_renamed='    %s renamed -> %s'
+  M_ep_rename_fail='    %s rename failed (folder not writable?)'
+  M_ep_try_remux='    Not just an extension issue, remuxing instead ...'
+  M_ep_remux_to='    -> remuxing as %s (container unchanged) ...'
+  M_ep_partial='    %s partially recovered  %s (header says %s s, readable %s s)'
+  M_ep_ok='    %s done  %s'
+  M_ep_land_fail='    %s could not move the output into place (drive unwritable or unplugged?)'
+  M_ep_verify_fail='    %s produced output but failed verification (first 30s undecodable, or duration 0)'
+  M_ep_no_output='    %s produced no file (source may be corrupt)'
+  M_ep_reason='      reason: %s'
+  M_ep_try_other='    Trying %s instead ...'
+  M_ep_partial2='    %s partially recovered (as %s)  %s (header says %s s, readable %s s)'
+  M_ep_ok2='    %s done (as %s)  %s'
+  M_ep_failed='    %s failed'
+  M_ep_summary='  This run'
+  M_ep_cnt_done='    Processed  %s files (source %s)'
+  M_ep_cnt_zero='    Processed  0 files'
+  M_ep_ok_row='    Succeeded  %s files (%s partially recovered)'
+  M_ep_ok_row2='    Succeeded  %s files'
+  M_ep_fail_row='    Failed     %s files'
+  M_ep_skip_row='    Skipped    %s files (already done)'
+  M_ep_coll_row='    Renamed    %s files (saved as -2/-3)'
+  M_ep_other_row='    Other      %s files (not processed)'
+  M_ep_time_row='    Time       %s (%s each, %s/s)'
+  M_ep_time_row2='    Time       %s'
+  M_ep_out_row='    Output     %s -> %s/'
+  M_ep_src_row='    Source     -> %s/'
+  M_ep_pause='\n  Press Enter to return '
+  M_ep_log='Log: %s'
+  M_ep_failed_hdr='  Failed (menu 7 can retry):'
 }
 
 i18n_load() {
@@ -716,9 +833,9 @@ resolve_lang() {
     esac
   done
   if [ -n "${VF_LANG_CLI:-}" ]; then
-    echo "  ${S_WARN} 不支持的界面语言：${VF_LANG_CLI}（只支持 zh / en），已用中文" >&2
+    echo "  ${S_WARN} Unsupported UI language: ${VF_LANG_CLI} (only zh / en), falling back to English" >&2
   fi
-  VF_LANG="zh"
+  VF_LANG="en"
 }
 
 # 自检：改文案/加语言后跑一次，确保没有缺失、空值、制表符、换行、重复文案
@@ -1314,11 +1431,11 @@ engine_process() {
   out=$(out_path); log=$(proc_log_path)
   [ -n "$LOGPATH" ] && mkdir -p "$(dirname "$log")" 2>/dev/null
   if ! mkdir -p "$out" 2>/dev/null || ! touch "$out/.w" 2>/dev/null; then
-    echo "[中止] 输出目录写不了：$out"
-    echo "  可能原因与对策："
-    echo "  1) 这块盘是只读挂载  → 换输出到本地盘（设置 → 5 路径设置），或把盘挂成读写"
-    echo "  2) 目标盘已满/无写权限 → 清理空间或换目录"
-    echo "  该位置当前可用：$(df -h "$(dirname "$out")" 2>/dev/null | awk 'NR==2{print $4}')"
+    printf "$(ui_t ep_out_fail)\n" "$out"
+    echo "$(ui_t ep_out_why)"
+    echo "$(ui_t ep_out_why1)"
+    echo "$(ui_t ep_out_why2)"
+    printf "$(ui_t ep_out_free)\n" "$(df -h "$(dirname "$out")" 2>/dev/null | awk 'NR==2{print $4}')"
     return; fi
   rm -f "$out/.w"
 
@@ -1332,7 +1449,7 @@ engine_process() {
       'BEGIN{n=split(s,a,","); for(i=1;i<=n;i++) w[a[i]]=1} w[$1]{print $3}' "$REPORT" > "$plist"
   fi
   proc_cnt=$(wc -l < "$plist" | tr -d ' ')
-  [ "$proc_cnt" = "0" ] && { echo "所选范围内没有需要处理的文件。"; rm -f "$plist"; return; }
+    [ "$proc_cnt" = "0" ] && { echo "$(ui_t ep_nothing)"; rm -f "$plist"; return; }
 
   # 报告可能过期（文件被改名/删除后路径失效），先筛一遍
   local missing=0 valid
@@ -1342,27 +1459,27 @@ engine_process() {
     if [ -f "$f" ]; then printf '%s\n' "$f" >> "$valid"; else missing=$((missing+1)); fi
   done < "$plist"
   if [ "$missing" -gt 0 ]; then
-    echo "  ${S_WARN} ${missing} 个路径已失效（报告过期：文件可能被改名或删除），这些会跳过"
-    echo "     建议退回菜单 2 重新扫描，报告才准确"
+    printf "$(ui_t ep_stale)\n" "$S_WARN" "$missing"
+    echo "$(ui_t ep_stale_hint)"
   fi
   mv -f "$valid" "$plist"
   proc_cnt=$(wc -l < "$plist" | tr -d ' ')
-  [ "$proc_cnt" = "0" ] && { echo "没有可处理的文件（路径全部失效，请重新扫描）"; rm -f "$plist"; return; }
+    [ "$proc_cnt" = "0" ] && { echo "$(ui_t ep_all_stale)"; rm -f "$plist"; return; }
 
   while IFS= read -r f; do
     need_bytes=$((need_bytes + $(stat -f %z "$f" 2>/dev/null || echo 0)))
   done < "$plist"
   avail_kb=$(disk_free_kb "$out")
   [ -z "$avail_kb" ] && avail_kb=0
-  echo "待处理 ${proc_cnt} 个，约 $((need_bytes/1024/1024)) MB"
-  echo "输出位置：$out"
-  echo "该位置可用：$(fmt_kb "$avail_kb")"
+  printf "$(ui_t ep_todo)\n" "$proc_cnt" "$((need_bytes/1024/1024))"
+  printf "$(ui_t ep_outdir)\n" "$out"
+  printf "$(ui_t ep_avail)\n" "$(fmt_kb "$avail_kb")"
   if [ "$need_bytes" -gt $((avail_kb*1024*95/100)) ]; then
     echo
-    echo "[中止] 输出盘空间不够"
-    echo "  需要约 $(fmt_kb $((need_bytes/1024))) ，可用 $(fmt_kb "$avail_kb")"
-    echo "  差约 $(fmt_kb $(( (need_bytes/1024) - avail_kb > 0 ? (need_bytes/1024) - avail_kb : 0 )))"
-    echo "  对策：换输出目录（设置 → 5 路径设置），或先清出空间后再跑"
+    echo "$(ui_t ep_nospace)"
+    printf "$(ui_t ep_need)\n" "$(fmt_kb $((need_bytes/1024)))" "$(fmt_kb "$avail_kb")"
+      printf "$(ui_t ep_short)\n" "$(fmt_kb $(( (need_bytes/1024) - avail_kb > 0 ? (need_bytes/1024) - avail_kb : 0 )))"
+    echo "$(ui_t ep_nospace_hint)"
     rm -f "$plist"; return
   fi
 
@@ -1372,11 +1489,11 @@ engine_process() {
 $TMPERR"; VF_OUT="$out"
   # 临时目录不可写时 -progress 重定向会失败，每个文件都会被误判失败——先挡住
   if [ -z "$PROG" ] || [ ! -f "$PROG" ] || [ -z "$TMPERR" ] || [ ! -f "$TMPERR" ]; then
-    echo "[中止] 临时目录不可写：${VF_TMPDIR:-$TMPDIR}"
-    echo "  腾出空间，或把 TMPDIR 指到可写目录后重试"
+    printf "$(ui_t ep_tmp_fail)\n" "${VF_TMPDIR:-$TMPDIR}"
+    echo "$(ui_t ep_tmp_hint)"
     rm -f "$plist"; return
   fi
-  echo; echo "========== 处理 =========="
+  echo; echo "$(ui_t ep_banner)"
   t0=$(date +%s)
   while IFS= read -r f; do
     i=$((i+1))
@@ -1387,7 +1504,7 @@ $TMPERR"; VF_OUT="$out"
       prev=$(grep -F "|$f|" "$log" 2>/dev/null \
              | grep -E '^(OK|OK-MKV|OK-PARTIAL|OK-PARTIAL-MKV)\|' | head -1 | awk -F'|' '{print $3}')
       if [ -n "${prev:-}" ] && [ -f "$prev" ]; then
-        printf '[%d/%d] %-56.56s 已处理过，跳过\n' "$i" "$proc_cnt" "$base"
+      printf "$(ui_t ep_skip_done)\n" "$i" "$proc_cnt" "$base"
         skip_exists=$((skip_exists+1)); continue
       fi
     fi
@@ -1400,13 +1517,13 @@ $TMPERR"; VF_OUT="$out"
       if [ "${ssz:-0}" -gt 0 ] && [ "${csz:-0}" -gt 0 ]; then
         pct=$(( csz * 100 / ssz ))
         if [ "$pct" -ge 95 ] && [ "$pct" -le 102 ]; then
-          printf '[%d/%d] %-56.56s 已有产物且大小吻合，跳过\n' "$i" "$proc_cnt" "$base"
+      printf "$(ui_t ep_skip_size)\n" "$i" "$proc_cnt" "$base"
           skip_exists=$((skip_exists+1)); continue
         fi
       fi
       k=2
       while [ -s "$out/${name}-${k}.mp4" ] || [ -s "$out/${name}-${k}.mkv" ]; do k=$((k+1)); done
-      echo "    输出重名（别的目录有同名文件），改存为 ${name}-${k}"
+      printf "$(ui_t ep_dupname)\n" "${name}-${k}"
       name="${name}-${k}"; coll=$((coll+1))
     fi
 
@@ -1415,8 +1532,8 @@ $TMPERR"; VF_OUT="$out"
     avail_now=$(df -k "$out" 2>/dev/null | awk 'NR==2{print $4}')
     if [ -n "$avail_now" ] && [ "$fsz" -gt $((avail_now * 1024)) ]; then
       echo
-      echo "[停止] 输出盘只剩 $((avail_now/1024)) MB，不够写下一个文件（约需 $((fsz/1024/1024)) MB）"
-      echo "  已完成的 ${ok} 个是好的；腾出空间后重跑会自动跳过已做的。"
+        printf "$(ui_t ep_disk_low)\n" "$((avail_now/1024))" "$((fsz/1024/1024))"
+        printf "$(ui_t ep_disk_low_hint)\n" "$ok"
       break
     fi
     printf '\n[%d/%d] %s  (%s)\n' "$i" "$proc_cnt" "$base" "$szh"
@@ -1426,30 +1543,36 @@ $TMPERR"; VF_OUT="$out"
     #   编码报错 → -c copy 只是原样搬家，坏帧还是坏帧，还得白读整个文件
     # 「一律重封装」模式下仍按用户意愿硬试，智能模式直接说清楚。
     if [ "$ACTION" != "remux" ]; then
-      st_hint=$(awk -F'\t' -v p="$f" '$3==p{print $1; exit}' "$REPORT" 2>/dev/null)
+      st_hint=$(LC_ALL=C awk -F'\t' -v p="$f" '$3==p{print $1; exit}' "$REPORT" 2>/dev/null)
       case "$st_hint" in
         BROKEN)
-          echo "    ${S_ERR} 缺索引（moov），ffmpeg 打不开，救不回来"
+      printf "$(ui_t ep_nomoov)\n" "$S_ERR"
           echo "FAIL|$f|缺索引无法读取" >> "$log"; fail=$((fail+1)); continue ;;
         BADDECODE)
-          echo "    ${S_ERR} 编码数据损坏，重封装只是原样搬家——要重编码才能修（画质会降），本工具不做"
+      printf "$(ui_t ep_badcodec)\n" "$S_ERR"
           echo "FAIL|$f|编码损坏需重编码" >> "$log"; fail=$((fail+1)); continue ;;
       esac
     fi
 
     if [ "$ACTION" = "rename" ]; then
       kindnow=$(sniff_kind "$f"); extnow="${base##*.}"; extnow=$(printf '%s' "$extnow" | tr 'A-Z' 'a-z')
-      if [ -n "$kindnow" ] && [ "$kindnow" != "$extnow" ] && [ "$kindnow" != "mp4_frag" ] && [ "$kindnow" != "noinit" ]; then
+      # 白名单：只有真格式才改名。nomoov/unknown 这些是「状态」不是「格式」，
+      # 拿去当扩展名会把文件改成 .nomoov 这种没法用的名字。
+      case "$kindnow" in
+        mp4|mkv|avi|flv|wmv|mov|m4v|webm|ts) kaname=1 ;;
+        *) kaname=0 ;;
+      esac
+      if [ "$kaname" = "1" ] && [ "$kindnow" != "$extnow" ]; then
         target="${f%.*}.$kindnow"
-        if [ -e "$target" ]; then echo "    目标已存在，跳过"; skip=$((skip+1)); continue; fi
+      if [ -e "$target" ]; then echo "$(ui_t ep_exists)"; skip=$((skip+1)); continue; fi
         if mv "$f" "$target" 2>/dev/null; then
           out_bytes=$((out_bytes + $(stat -f %z "$target" 2>/dev/null || echo 0)))
-          echo "    ${S_OK} 已改名 → $(basename "$target")"; echo "RENAME|$f|$target" >> "$log"; ok=$((ok+1)); continue
+        printf "$(ui_t ep_renamed)\n" "$S_OK" "$(basename "$target")"; echo "RENAME|$f|$target" >> "$log"; ok=$((ok+1)); continue
         else
-          echo "    ${S_ERR} 改名失败（目录不可写？）"; echo "FAIL|$f|改名失败" >> "$log"; fail=$((fail+1)); continue
+        printf "$(ui_t ep_rename_fail)\n" "$S_ERR"; echo "FAIL|$f|改名失败" >> "$log"; fail=$((fail+1)); continue
         fi
       fi
-      echo "    不是后缀问题，改为重封装 ..."
+        echo "$(ui_t ep_try_remux)"
     fi
 
     # 输出容器始终跟着源的实际格式走（看容器结构，不看扩展名）。
@@ -1459,7 +1582,7 @@ $TMPERR"; VF_OUT="$out"
       mp4|mp4_frag) outkind="mp4" ;;
       *)            outkind="mkv" ;;
     esac
-    echo "    → 重封装为 ${outkind}（保持原格式）..."
+        printf "$(ui_t ep_remux_to)\n" "$outkind"
     tmp="$out/.tmp-$$-$i.${outkind}"
     vrc=1
     if remux_tracked "$f" "$tmp" "$outkind"; then
@@ -1470,29 +1593,29 @@ $TMPERR"; VF_OUT="$out"
         if [ "$vrc" = "2" ]; then
           srcd=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f" 2>/dev/null)
           outd=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out/$name.$outkind" 2>/dev/null)
-          printf '    %s 部分恢复  %s（源声明 %s 秒，实际可读 %s 秒）\n' \
+          printf "$(ui_t ep_partial)\n" \
             "$S_WARN" "$(du -h "$out/$name.$outkind" 2>/dev/null | cut -f1)" "${srcd:-?}" "${outd:-?}"
           echo "OK-PARTIAL|$f|$out/$name.$outkind" >> "$log"; partial=$((partial+1))
         else
-          printf '    %s 成功  %s\n' "$S_OK" "$(du -h "$out/$name.$outkind" 2>/dev/null | cut -f1)"
+          printf "$(ui_t ep_ok)\n" "$S_OK" "$(du -h "$out/$name.$outkind" 2>/dev/null | cut -f1)"
           echo "OK|$f|$out/$name.$outkind" >> "$log"
         fi
         out_bytes=$((out_bytes + $(stat -f %z "$out/$name.$outkind" 2>/dev/null || echo 0)))
         ok=$((ok+1))
         [ "$AFTER" != "keep" ] && after_handle "$f" "$log" 1
       else
-        echo "    ${S_ERR} 产物落位失败（输出盘写不进去 / 盘被拔了？）"
+          printf "$(ui_t ep_land_fail)\n" "$S_ERR"
         rm -f "$tmp"
         echo "FAIL|$f|产物落位失败" >> "$log"; fail=$((fail+1))
         [ "$AFTER" != "keep" ] && after_handle "$f" "$log" 0
       fi
     else
-      if [ -s "$tmp" ]; then echo "    ${outkind} 产出但校验没过（前 30 秒解不开，或输出时长为 0）"
-      else echo "    ${outkind} 没产出文件（源内容可能损坏）"; fi
-      [ -s "$TMPERR" ] && tail -1 "$TMPERR" | sed 's/^/      原因: /'
+        if [ -s "$tmp" ]; then printf "$(ui_t ep_verify_fail)\n" "$outkind"
+        else printf "$(ui_t ep_no_output)\n" "$outkind"; fi
+        [ -s "$TMPERR" ] && printf "$(ui_t ep_reason)\n" "$(tail -1 "$TMPERR")"
       # 换另一个容器再试一次：mp4 装不下的轨（ASS 字幕等）在 mkv 里通常没问题
       if [ "$outkind" = "mp4" ]; then outkind2="mkv"; else outkind2="mp4"; fi
-      rm -f "$tmp"; echo "    改试 ${outkind2} ..."
+        rm -f "$tmp"; printf "$(ui_t ep_try_other)\n" "$outkind2"
       tmp2="$out/.tmp-$$-$i.${outkind2}"
       vrc2=1
       if remux_tracked "$f" "$tmp2" "$outkind2"; then
@@ -1503,25 +1626,25 @@ $TMPERR"; VF_OUT="$out"
           if [ "$vrc2" = "2" ]; then
             srcd=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f" 2>/dev/null)
             outd=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out/$name.$outkind2" 2>/dev/null)
-            printf '    %s 部分恢复(存为 %s)  %s（源声明 %s 秒，实际可读 %s 秒）\n' \
+          printf "$(ui_t ep_partial2)\n" \
               "$S_WARN" "$outkind2" "$(du -h "$out/$name.$outkind2" 2>/dev/null | cut -f1)" "${srcd:-?}" "${outd:-?}"
             echo "OK-PARTIAL-$outkind2|$f|$out/$name.$outkind2" >> "$log"; partial=$((partial+1))
           else
-            printf '    %s 成功(存为 %s)  %s\n' "$S_OK" "$outkind2" "$(du -h "$out/$name.$outkind2" 2>/dev/null | cut -f1)"
+          printf "$(ui_t ep_ok2)\n" "$S_OK" "$outkind2" "$(du -h "$out/$name.$outkind2" 2>/dev/null | cut -f1)"
             echo "OK-$outkind2|$f|$out/$name.$outkind2" >> "$log"
           fi
           out_bytes=$((out_bytes + $(stat -f %z "$out/$name.$outkind2" 2>/dev/null || echo 0)))
           ok=$((ok+1))
           [ "$AFTER" != "keep" ] && after_handle "$f" "$log" 1
         else
-          echo "    ${S_ERR} 产物落位失败（输出盘写不进去 / 盘被拔了？）"
+        printf "$(ui_t ep_land_fail)\n" "$S_ERR"
           rm -f "$tmp2"
           echo "FAIL|$f|产物落位失败" >> "$log"; fail=$((fail+1))
           [ "$AFTER" != "keep" ] && after_handle "$f" "$log" 0
         fi
       else
         [ -s "$TMPERR" ] && sed 's/^/      ffmpeg: /' "$TMPERR" | head -3
-        rm -f "$tmp2"; echo "    ${S_ERR} 失败"; echo "FAIL|$f|$outkind 与 $outkind2 都失败" >> "$log"; fail=$((fail+1))
+        rm -f "$tmp2"; printf "$(ui_t ep_failed)\n" "$S_ERR"; echo "FAIL|$f|$outkind 与 $outkind2 都失败" >> "$log"; fail=$((fail+1))
         [ "$AFTER" != "keep" ] && after_handle "$f" "$log" 0
       fi
     fi
@@ -1534,37 +1657,37 @@ $TMPERR"; VF_OUT="$out"
   done_n=$((ok + fail))
   echo
   hr
-  echo "  本次处理"
+  echo "$(ui_t ep_summary)"
   if [ "$done_n" -gt 0 ]; then
-    printf '    处理    %d 个（源 %s）\n' "$done_n" "$(fmt_bytes "$need_bytes")"
+    printf "$(ui_t ep_cnt_done)\n" "$done_n" "$(fmt_bytes "$need_bytes")"
   else
-    printf '    处理    0 个\n'
+    printf "$(ui_t ep_cnt_zero)\n"
   fi
   if [ "$ok" -gt 0 ]; then
     if [ "${partial:-0}" -gt 0 ]; then
-      printf '    成功    %d 个（其中部分恢复 %d）\n' "$ok" "$partial"
+    printf "$(ui_t ep_ok_row)\n" "$ok" "$partial"
     else
-      printf '    成功    %d 个\n' "$ok"
+    printf "$(ui_t ep_ok_row2)\n" "$ok"
     fi
   fi
-  [ "$fail" -gt 0 ] && printf '    失败    %d 个\n' "$fail"
-  [ "${skip_exists:-0}" -gt 0 ] && printf '    跳过    %d 个（已做过）\n' "$skip_exists"
-  [ "${coll:-0}" -gt 0 ] && printf '    重名    %d 个（改存 -2/-3）\n' "$coll"
-  [ "${skip:-0}" -gt 0 ] && printf '    其他    %d 个（未处理）\n' "$skip"
+    [ "$fail" -gt 0 ] && printf "$(ui_t ep_fail_row)\n" "$fail"
+    [ "${skip_exists:-0}" -gt 0 ] && printf "$(ui_t ep_skip_row)\n" "$skip_exists"
+    [ "${coll:-0}" -gt 0 ] && printf "$(ui_t ep_coll_row)\n" "$coll"
+    [ "${skip:-0}" -gt 0 ] && printf "$(ui_t ep_other_row)\n" "$skip"
   if [ "$done_n" -gt 0 ] && [ "$elapsed" -gt 0 ]; then
     per_s=$((elapsed / done_n)); [ "$per_s" -le 0 ] && per_s=1
     rate_s=$((need_bytes / elapsed))
-    printf '    用时    %s（%s/个，%s/s）\n' "$(fmt_dur "$elapsed")" "$(fmt_dur "$per_s")" "$(fmt_bytes "$rate_s")"
+    printf "$(ui_t ep_time_row)\n" "$(fmt_dur "$elapsed")" "$(fmt_dur "$per_s")" "$(fmt_bytes "$rate_s")"
   elif [ "$elapsed" -gt 0 ]; then
-    printf '    用时    %s\n' "$(fmt_dur "$elapsed")"
+    printf "$(ui_t ep_time_row2)\n" "$(fmt_dur "$elapsed")"
   fi
-  [ "$out_bytes" -gt 0 ] && printf '    成品    %s → %s/\n' "$(fmt_bytes "$out_bytes")" "$(basename "$out")"
-  [ "$AFTER" = "move" ] && [ "$done_n" -gt 0 ] && printf '    源文件  → %s/\n' "$QDIR_NAME"
+    [ "$out_bytes" -gt 0 ] && printf "$(ui_t ep_out_row)\n" "$(fmt_bytes "$out_bytes")" "$(basename "$out")"
+    [ "$AFTER" = "move" ] && [ "$done_n" -gt 0 ] && printf "$(ui_t ep_src_row)\n" "$QDIR_NAME"
   hr
-  [ -t 0 ] && { printf '\n  按回车回到菜单 '; read -r _ || true; }
-  [ -s "$log" ] && echo "日志: $(short_dir "$log")"
+  [ -t 0 ] && { printf "$(ui_t ep_pause)"; read -r _ || true; }
+  [ -s "$log" ] && printf "$(ui_t ep_log)\n" "$(short_dir "$log")"
   if [ "${fail:-0}" -gt 0 ] && [ -s "$log" ]; then
-    echo; echo "  失败的（菜单 7 可以重试）："
+  echo; echo "$(ui_t ep_failed_hdr)"
     grep -a '^FAIL' "$log" | tail -n "$fail" | awk -F'|' '{n=$2; sub(/.*\//,"",n); print "    ✗ " n}'
   fi
 }
@@ -1730,7 +1853,7 @@ edit_plan() {
     case "$line" in *$'\t'*) ;; *) bad=$((bad+1)); continue ;; esac
     o="${line%%$'\t'*}"; n="${line#*$'\t'}"
     # 编辑器里是纯文件名，这里按名字找回归属的完整路径
-    full=$(awk -F'\t' -v b="$o" '{p=$1; sub(/.*\//,"",p); if (p==b) print $1}' "$plan")
+    full=$(LC_ALL=C awk -F'\t' -v b="$o" '{p=$1; sub(/.*\//,"",p); if (p==b) print $1}' "$plan")
     cnt=$(printf '%s\n' "$full" | grep -c . || true)
     if [ "${cnt:-0}" -eq 1 ]; then
       printf '%s\t%s\n' "$full" "$(dirname "$full")/$n" >> "$plan.$$"
