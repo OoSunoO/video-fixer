@@ -173,7 +173,7 @@ vf_on_signal() {
   vf_cleanup
   VF_FFPID=""
   echo
-  echo "  ${S_WARN} 已中断：未完成的文件没有产物，源文件保持原样"
+  printf "$(ui_t sig_interrupted)\n" "$S_WARN"
   exit 130
 }
 
@@ -267,8 +267,8 @@ ui_pick() {
         printf '%s\n' "${items[@]}"
       } | fzf --height=60% --reverse --no-info --cycle \
             --header-first --header-lines="$_hl" $_posbind \
-            --prompt="  搜索 ❯ " --pointer="${UI_POINTER:-▶}" --marker='✓' \
-            --header="${prompt} · ↑↓ 选择 · Enter 确认 · Esc 返回"
+            --prompt="$(ui_t ui_search)" --pointer="${UI_POINTER:-▶}" --marker='✓' \
+            --header="$(printf "$(ui_t ui_keys)" "$prompt")"
     ) || return 1
     i=0
     for it in "${items[@]}"; do
@@ -283,7 +283,7 @@ ui_pick() {
   [ -n "${UI_COLHEAD:-}" ] && printf '       %s\n' "$UI_COLHEAD"
   i=0
   for it in "${items[@]}"; do printf '    %d) %s\n' "$((i+1))" "$it"; i=$((i+1)); done
-  read -r -p "  选择 [1-${n}]: " v || return 1
+  read -r -p "$(printf "$(ui_t ui_choose)" "$n")" v || return 1
   case "$v" in ''|*[!0-9]*) return 1 ;; esac
   [ "$v" -ge 1 ] && [ "$v" -le "$n" ] || return 1
   PICK_IDX=$((v-1))
@@ -378,7 +378,7 @@ EOS
   local -a disp=() line
   nsel=0
   for i in "${!items[@]}"; do disp+=("[ ] ${items[$i]}"); done
-  echo "  ${prompt}（可多选：空格或逗号分隔，如 1 3 5；直接回车＝返回）"
+  printf '%s%s\n' "  ${prompt}" "$(ui_t ui_multi_hint)"
   i=0
   for line in "${disp[@]}"; do printf '    %d) %s\n' "$((i+1))" "$line"; i=$((i+1)); done
   local v
@@ -413,13 +413,13 @@ pause_() {
   # 交互终端下回车或 Esc 都放行（Esc 是「跳过」的肌肉记忆）；
   # 非交互环境保持读一整行，免得打乱管道喂进来的输入
   if [ -t 0 ]; then
-    printf '  按回车或 Esc 继续…'
+    printf "$(ui_t ui_press_any)"
     local _k=""
     IFS= read -rsn1 _k || true
     [ "$_k" = $'\e' ] && { IFS= read -rsn2 -t 0 _ 2>/dev/null || true; }
     printf '\n'
   else
-    read -r -p "  按回车继续…" _ || true
+    read -r -p "$(ui_t ui_press_enter)" _ || true
   fi
 }
 
@@ -706,6 +706,78 @@ i18n_zh() {
   M_edit_bad_row='  %s %s 行格式不对（必须是「原文件名 TAB 新名字」），已放弃，原计划没动'
   M_edit_all_empty='  一行都没留，等于全部不改。已放弃，原计划没动'
   M_edit_updated='  已按你的修改更新计划（%s 个）'
+  # 底层组件
+  M_ui_search='  搜索 ❯ '
+  M_ui_keys='%s · ↑↓ 选择 · Enter 确认 · Esc 返回'
+  M_ui_choose='  选择 [1-%s]: '
+  M_ui_press_any='  按回车或 Esc 继续…'
+  M_ui_press_enter='  按回车继续…'
+  M_draw_done='      100%%  完成  视频 %s  用时 %s'
+  M_draw_done_bar='\r  [%s] %5s%%  完成  视频 %s  用时 %s  '
+  M_draw_prog='\r  [%s] %5s%%  %s / %s  剩 %s  '
+  M_sig_interrupted='  %s 已中断：未完成的文件没有产物，源文件保持原样'
+  M_tmp_fail='[错误] 临时文件创建失败：%s'
+  # after_handle
+  M_ah_src_deleted='    已删除源文件'
+  M_ah_del_fail='    失败：源文件保留（不删）'
+  M_ah_qdir_fail='    %s 建不了 %s（只读/无权限），源文件留在原地'
+  M_ah_moved='    源文件已移到 %s/%s'
+  M_ah_move_fail='    %s 移动失败（只读/无权限），源文件留在原地'
+  # undo_rename
+  M_undo_empty='没有改名记录。'
+  M_undo_start='上次改名 %s 条，逆序恢复中...'
+  M_undo_restored='  恢复: %s'
+  M_undo_done='已撤销。'
+  # show_paths
+  M_paths_notscanned='（尚未扫描）'
+  M_paths_nodir='（未选目录）'
+  M_paths_out='  输出目录（重封装产物）'
+  M_paths_proclog='  处理日志'
+  M_paths_report='  扫描报告'
+  M_paths_renamelog='  改名日志（可撤销记录）'
+  M_paths_conf='  配置文件'
+  M_paths_cache='  缓存目录（最近目录等）'
+  # pick_files
+  M_pf_none='没有可处理的文件（全是 OK）'
+  M_pf_title='挑选要处理的文件（共 %s 个）'
+  M_pf_chosen='  要处理这 %s 个文件：'
+  M_pf_more='    …还有 %s 个'
+  # retry_failed
+  M_rt_empty='没有失败记录'
+  M_rt_title='重跑处理'
+  M_rt_run='重跑（按上次失败清单）'
+  # more_menu
+  M_more_title='更多'
+  M_more_retry='重试上次失败'
+  M_more_undo='撤销上次改名'
+  M_more_paths='查看所有路径'
+  M_more_cleanup='清理临时文件 / 报告'
+  M_more_undo_title='撤销上次改名'
+  M_more_undo_run='撤销（把文件名改回去）'
+  # cleanup_menu
+  M_cl_scan='扫描报告 scan-*.tsv — %s 个，%s'
+  M_cl_plan='改名计划 plan-*.tsv — %s 个，%s'
+  M_cl_recent='最近目录记录 recent.txt — %s'
+  M_cl_tmps='崩溃残留的临时文件 vf.* — %s 个，%s'
+  M_cl_logs='处理日志 %s — %s'
+  M_cl_tmps_out='中断残留的半成品 .tmp-*（输出目录）— %s 个，%s'
+  M_cl_conf='配置文件 config — 删了下次要重设目录和选项'
+  M_cl_nothing='  没有可清理的临时文件 %s'
+  M_cl_title='清理（不会碰视频）'
+  M_cl_wipe='  将删除：'
+  M_cl_d_scan='    · 所有扫描报告（主菜单不再显示上次结果）'
+  M_cl_d_plan='    · 所有改名计划'
+  M_cl_d_recent='    · 最近目录记录'
+  M_cl_d_tmps='    · 崩溃残留的临时文件'
+  M_cl_d_logs='    · 处理日志 %s（删了只会丢掉重试失败的记录；成品还在，不会重做）'
+  M_cl_d_tmps_out='    · 输出目录里中断残留的半成品'
+  M_cl_d_conf='    · 配置文件（下次启动要重新选目录）'
+  M_cl_confirm='确认删除'
+  M_cl_delete='删除'
+  M_cl_done='  %s 清理完成'
+  M_ui_multi_hint='（可多选：空格或逗号分隔，如 1 3 5；直接回车＝返回）'
+  M_ui_enter_back='（直接回车 = 返回上级）'
+  M_ui_enter_back2='（直接回车 = 返回上级）: '
 }
 
 # shellcheck disable=SC2034
@@ -980,6 +1052,78 @@ i18n_en() {
   M_edit_bad_row='  %s Line %s is malformed (must be "original name TAB new name"), aborted, plan untouched'
   M_edit_all_empty='  Every line was removed, which means no rename at all. Aborted, plan untouched.'
   M_edit_updated='  Plan updated with your edits (%s files)'
+  # Low-level components
+  M_ui_search='  Search ❯ '
+  M_ui_keys='%s · ↑↓ move · Enter select · Esc back'
+  M_ui_choose='  Choose [1-%s]: '
+  M_ui_press_any='  Press Enter or Esc to continue…'
+  M_ui_press_enter='  Press Enter to continue…'
+  M_draw_done='      100%%  done  video %s  took %s'
+  M_draw_done_bar='\r  [%s] %5s%%  done  video %s  took %s  '
+  M_draw_prog='\r  [%s] %5s%%  %s / %s  %s left  '
+  M_sig_interrupted='  %s Interrupted: unfinished files have no output, sources are untouched'
+  M_tmp_fail='[error] Cannot create temp file: %s'
+  # after_handle
+  M_ah_src_deleted='    Source file deleted'
+  M_ah_del_fail='    Failed, source file kept (not deleted)'
+  M_ah_qdir_fail='    %s Cannot create %s (read-only / no permission), sources left in place'
+  M_ah_moved='    Source moved to %s/%s'
+  M_ah_move_fail='    %s Move failed (read-only / no permission), source left in place'
+  # undo_rename
+  M_undo_empty='No rename history.'
+  M_undo_start='Last run renamed %s files, restoring in reverse...'
+  M_undo_restored='  Restored: %s'
+  M_undo_done='Undone.'
+  # show_paths
+  M_paths_notscanned='(not scanned yet)'
+  M_paths_nodir='(no folder selected)'
+  M_paths_out='  Output folder (remux results)'
+  M_paths_proclog='  Processing log'
+  M_paths_report='  Scan report'
+  M_paths_renamelog='  Rename log (undo history)'
+  M_paths_conf='  Config file'
+  M_paths_cache='  Cache folder (recent folders etc.)'
+  # pick_files
+  M_pf_none='Nothing to process (all OK)'
+  M_pf_title='Pick files to process (%s total)'
+  M_pf_chosen='  %s files selected:'
+  M_pf_more='    …%s more'
+  # retry_failed
+  M_rt_empty='No failure record'
+  M_rt_title='Retry processing'
+  M_rt_run='Retry (last failure list)'
+  # more_menu
+  M_more_title='More'
+  M_more_retry='Retry last failures'
+  M_more_undo='Undo last rename'
+  M_more_paths='Show all paths'
+  M_more_cleanup='Clean temp files / reports'
+  M_more_undo_title='Undo last rename'
+  M_more_undo_run='Undo (rename files back)'
+  # cleanup_menu
+  M_cl_scan='Scan reports scan-*.tsv -- %s files, %s'
+  M_cl_plan='Rename plans plan-*.tsv -- %s files, %s'
+  M_cl_recent='Recent folders recent.txt -- %s'
+  M_cl_tmps='Leftover temp files vf.* -- %s files, %s'
+  M_cl_logs='Processing log %s -- %s'
+  M_cl_tmps_out='Half-finished .tmp-* from interrupted runs (output folder) -- %s files, %s'
+  M_cl_conf='Config file config -- deleting it means re-picking folder and options next time'
+  M_cl_nothing='  Nothing to clean up %s'
+  M_cl_title='Clean up (never touches videos)'
+  M_cl_wipe='  Will delete:'
+  M_cl_d_scan='    · All scan reports (main menu will no longer show the last result)'
+  M_cl_d_plan='    · All rename plans'
+  M_cl_d_recent='    · Recent folder history'
+  M_cl_d_tmps='    · Leftover temp files from crashes'
+  M_cl_d_logs='    · Processing log %s (only the retry history is lost; output stays, nothing re-runs)'
+  M_cl_d_tmps_out='    · Half-finished files from interrupted runs in the output folder'
+  M_cl_d_conf='    · Config file (you will re-pick the folder on next start)'
+  M_cl_confirm='Confirm delete'
+  M_cl_delete='Delete'
+  M_cl_done='  %s Cleanup done'
+  M_ui_multi_hint=' (multi-select: space or comma separated, e.g. 1 3 5; Enter alone = back)'
+  M_ui_enter_back='(Enter alone = back)'
+  M_ui_enter_back2='(Enter alone = back): '
 }
 
 i18n_load() {
@@ -1210,7 +1354,7 @@ draw_bar() {
   if [ ! -t 1 ]; then
     if [ $((pct_i/10)) -gt $((LAST_PCT<0 ? -1 : LAST_PCT/10)) ]; then
       if [ "$pct_i" -ge 100 ]; then
-        printf '      100%%  完成  视频 %s  用时 %s\n' "$(fmt_time "$total")" "$(fmt_dur "$elapsed")"
+        printf "$(ui_t draw_done)\n" "$(fmt_time "$total")" "$(fmt_dur "$elapsed")"
       else
         printf '      %3d%%  %s / %s\n' "$pct_i" "$(fmt_time "$cur")" "$(fmt_time "$total")"
       fi
@@ -1222,12 +1366,12 @@ draw_bar() {
   # 到 100% 时 cur 必然等于 total，再显示两个相同时间像个 bug：
   # 改成「视频总长 + 实际耗时」，进度结束后的这一行才有信息量
   if [ "$pct_i" -ge 100 ]; then
-    printf '\r  [%s] %5s%%  完成  视频 %s  用时 %s  ' "$bar" "$pct" "$(fmt_time "$total")" "$(fmt_dur "$elapsed")"
+    printf "$(ui_t draw_done_bar)" "$bar" "$pct" "$(fmt_time "$total")" "$(fmt_dur "$elapsed")"
     return
   fi
   if [ "$pct_i" -le 0 ]; then eta="--:--:--"
   else eta=$(fmt_time "$(awk -v e="$elapsed" -v p="$pct" 'BEGIN{printf "%d", e*100/p - e}')"); fi
-  printf '\r  [%s] %5s%%  %s / %s  剩 %s  ' "$bar" "$pct" "$(fmt_time "$cur")" "$(fmt_time "$total")" "$eta"
+  printf "$(ui_t draw_prog)" "$bar" "$pct" "$(fmt_time "$cur")" "$(fmt_time "$total")" "$eta"
 }
 
 sniff_kind() {
@@ -1416,7 +1560,7 @@ collect_files() {
   local out maxd; out=$(mktemp "$VF_TMPDIR/vf.XXXXXX")
   # 建不出临时文件时 find 的重定向会失败，结果静默变成「0 个文件」——先挡住并说明原因
   if [ -z "$out" ] || [ ! -f "$out" ]; then
-    echo "[错误] 临时文件创建失败：${VF_TMPDIR:-${TMPDIR:-/tmp}}" >&2
+    printf "$(ui_t tmp_fail)\n" "${VF_TMPDIR:-${TMPDIR:-/tmp}}" >&2
     return 1
   fi
   # find 的 maxdepth 是「从起点往下几层」：0=只有起点本身（扫不到文件），所以要 +1
@@ -1559,15 +1703,15 @@ after_handle() {
     keep) : ;;
     delete)
       if [ "$okflag" = "1" ]; then
-        rm -f "$src" && echo "    已删除源文件"
+        rm -f "$src" && echo "$(ui_t ah_src_deleted)"
       else
-        echo "    失败：源文件保留（不删）"
+        echo "$(ui_t ah_del_fail)"
       fi
       ;;
     move)
       qdir="$DIR/$QDIR_NAME"
       if ! mkdir -p "$qdir" 2>/dev/null; then
-        echo "    ${S_WARN} 建不了 ${qdir}（只读/无权限），源文件留在原地"; return 0
+        printf "$(ui_t ah_qdir_fail)\n" "$S_WARN" "$qdir"; return 0
       fi
       base=$(basename "$src"); dst="$qdir/$base"; k=2
       while [ -e "$dst" ]; do          # 隔离目录里已有同名 → 加序号，绝不覆盖
@@ -1578,10 +1722,10 @@ after_handle() {
         k=$((k+1))
       done
       if mv -f "$src" "$dst" 2>/dev/null; then
-        echo "    源文件已移到 $QDIR_NAME/$(basename "$dst")"
+        printf "$(ui_t ah_moved)\n" "$QDIR_NAME" "$(basename "$dst")"
         [ -n "$lg" ] && echo "MOVE|$src|$dst" >> "$lg"
       else
-        echo "    ${S_WARN} 移动失败（只读/无权限），源文件留在原地"
+        printf "$(ui_t ah_move_fail)\n" "$S_WARN"
       fi
       ;;
   esac
@@ -2087,13 +2231,13 @@ rename_flow() {
 
 undo_rename() {
   local log n old new; log=$(renamelog_path)
-  [ -s "$log" ] || { echo "没有改名记录。"; return; }
+  [ -s "$log" ] || { echo "$(ui_t undo_empty)"; return; }
   n=$(wc -l < "$log" | tr -d ' ')
-  echo "上次改名 ${n} 条，逆序恢复中..."
+  printf "$(ui_t undo_start)\n" "$n"
   tail -r "$log" | while IFS=$'\t' read -r old new; do
-    if [ -e "$new" ] && [ ! -e "$old" ]; then mv "$new" "$old" && echo "  恢复: $(basename "$old")"; fi
+    if [ -e "$new" ] && [ ! -e "$old" ]; then mv "$new" "$old" && echo "$(ui_t undo_restored) $(basename "$old")"; fi
   done
-  : > "$log"; echo "已撤销。"
+  : > "$log"; echo "$(ui_t undo_done)"
 }
 
 rename_menu() {
@@ -2159,7 +2303,7 @@ EOF
       2)
         echo; echo "输入 sed 正则（作用于不含扩展名的文件名）"
         echo "  写法: s/要删的片段$//    s/_无字.*//    s/[多个字符]//g"
-        read -r -p "> （直接回车 = 返回上级）" expr || true
+        read -r -p "> $(ui_t ui_enter_back)" expr || true
         [ -z "$expr" ] && continue
         REGEX_EXPR="$expr"; RENAME_MODE="regex"; save_conf; PLAN_EDITED=0
         rename_flow regex "匹配后需要改名"
@@ -2167,7 +2311,7 @@ EOF
       3)
         echo; echo "占位符：{name} 原片名  {n} 001  {nn} 01  {date} 年份  {dir} 上级目录"
         echo "例：{name}（只清理）  {n}_{name}  {date}_{n}"
-        read -r -p "模板 [当前 ${TEMPLATE}]（直接回车 = 返回上级）: " t || true
+        read -r -p "$(printf "模板 [当前 %s]" "${TEMPLATE}")$(ui_t ui_enter_back2)" t || true
         [ -z "$t" ] && continue
         TEMPLATE="$t"
         RENAME_MODE="template"; save_conf; PLAN_EDITED=0
@@ -2280,23 +2424,23 @@ show_paths() {
   local out log rep rlog
   if [ -n "$DIR" ]; then
     out=$(out_path); log=$(proc_log_path); report_path
-    rep="${REPORT:-（尚未扫描）}"; rlog=$(renamelog_path)
+    rep="${REPORT:-$(ui_t paths_notscanned)}"; rlog=$(renamelog_path)
   else
-    out="（未选目录）"; log="（未选目录）"; rep="${REPORTDIR:-$CACHE}/scan-<目录hash>.tsv"
+    out="$(ui_t paths_nodir)"; log="$(ui_t paths_nodir)"; rep="${REPORTDIR:-$CACHE}/scan-<目录hash>.tsv"
     rlog="${REPORTDIR:-$CACHE}/rename-<目录hash>.log"
   fi
   echo
-  echo "  输出目录（重封装产物）"
+  echo "$(ui_t paths_out)"
   echo "    ${out}"
-  echo "  处理日志"
+  echo "$(ui_t paths_proclog)"
   echo "    ${log}"
-  echo "  扫描报告"
+  echo "$(ui_t paths_report)"
   echo "    ${rep}"
-  echo "  改名日志（可撤销记录）"
+  echo "$(ui_t paths_renamelog)"
   echo "    ${rlog}"
-  echo "  配置文件"
+  echo "$(ui_t paths_conf)"
   echo "    ${CONF}"
-  echo "  缓存目录（最近目录等）"
+  echo "$(ui_t paths_cache)"
   echo "    ${CACHE}"
 }
 
@@ -2463,7 +2607,7 @@ pick_files() {
     [ -n "$path" ] || continue
     paths+=("$path"); _sts+=("$st")
   done < "$REPORT"
-  [ "${#paths[@]}" -gt 0 ] || { echo "没有可处理的文件（全是 OK）"; return 1; }
+  [ "${#paths[@]}" -gt 0 ] || { echo "$(ui_t pf_none)"; return 1; }
   # 文件名太长会把列表撑乱：一次 python 批量缩略（保留头尾和扩展名）
   local _ln=0
   while IFS= read -r _ln2; do _names+=("$_ln2"); done < <(
@@ -2476,7 +2620,7 @@ pick_files() {
   # CHECK_PREVIEW：光标停在哪一项，就在下方小窗显示它的完整路径
   CHECK_PREVIEW=()
   for idx in "${!paths[@]}"; do CHECK_PREVIEW+=("${paths[$idx]}"); done
-  ui_check "挑选要处理的文件（共 ${#paths[@]} 个）" "${items[@]}" || { CHECK_PREVIEW=(); return 1; }
+  ui_check "$(printf "$(ui_t pf_title)" "${#paths[@]}")" "${items[@]}" || { CHECK_PREVIEW=(); return 1; }
   CHECK_PREVIEW=()
   PICKLIST=$(mktemp "$VF_TMPDIR/vf.XXXXXX"); picked=0; VF_TMPS="${VF_TMPS:+$VF_TMPS
 }$PICKLIST"
@@ -2484,11 +2628,11 @@ pick_files() {
     printf '%s\n' "${paths[$idx]}" >> "$PICKLIST"; picked=$((picked+1))
   done
   if [ "$picked" -eq 0 ]; then rm -f "$PICKLIST"; PICKLIST=""; return 1; fi
-  echo "  要处理这 ${picked} 个文件："
+  printf "$(ui_t pf_chosen)\n" "$picked"
   local _n=0
   for idx in "${CHECK_IDX[@]}"; do
     if [ "$_n" -ge 10 ]; then
-      echo "    …还有 $((picked - 10)) 个"
+      printf "$(ui_t pf_more)\n" "$((picked - 10))"
       break
     fi
     echo "    · $(basename "${paths[$idx]}")"
@@ -2672,9 +2816,9 @@ for line in sys.stdin:
 
 retry_failed() {
   local log; log=$(proc_log_path)
-  [ -s "$log" ] || { echo "没有失败记录"; pause_; return; }
+  [ -s "$log" ] || { echo "$(ui_t rt_empty)"; pause_; return; }
   echo; echo "失败记录:"; grep -a '^FAIL' "$log" | awk -F'|' '{n=$2; sub(/.*\//,"",n); printf "  %s — %s\n", n, $3}' | head -20
-  ui_pick "重跑处理" "重跑（按上次失败清单）" "$(ui_t ui_cancel)" || return
+  ui_pick "$(ui_t rt_title)" "$(ui_t rt_run)" "$(ui_t ui_cancel)" || return
   [ "$PICK_IDX" = "0" ] && do_process
 }
 
@@ -2690,64 +2834,64 @@ cleanup_menu() {
   n=0; for f in "$RD"/scan-*.tsv; do [ -f "$f" ] && n=$((n+1)); done
   if [ "$n" -gt 0 ]; then
     sz=$(du_total "$RD"/scan-*.tsv)
-    items+=("扫描报告 scan-*.tsv — ${n} 个，${sz}"); paths+=("SCAN_ALL")
+    items+=("$(printf "$(ui_t cl_scan)" "$n" "$sz")"); paths+=("SCAN_ALL")
   fi
 
   n=0; for f in "$RD"/plan-*.tsv; do [ -f "$f" ] && n=$((n+1)); done
   if [ "$n" -gt 0 ]; then
     sz=$(du_total "$RD"/plan-*.tsv)
-    items+=("改名计划 plan-*.tsv — ${n} 个，${sz}"); paths+=("PLAN_ALL")
+    items+=("$(printf "$(ui_t cl_plan)" "$n" "$sz")"); paths+=("PLAN_ALL")
   fi
 
   f=$(recent_file)
-  [ -f "$f" ] && { items+=("最近目录记录 recent.txt — $(du_total "$f")"); paths+=("RECENT"); }
+  [ -f "$f" ] && { items+=("$(printf "$(ui_t cl_recent)" "$(du_total "$f")")"); paths+=("RECENT"); }
 
   n=0; for f in "${TMPDIR:-/tmp}"/vf.* "$VF_TMPDIR"/vfchk.*; do [ -e "$f" ] && n=$((n+1)); done
   if [ "$n" -gt 0 ]; then
     sz=$(du_total "${TMPDIR:-/tmp}"/vf.* "$VF_TMPDIR"/vfchk.*)
-    items+=("崩溃残留的临时文件 vf.* — ${n} 个，${sz}"); paths+=("TMPS")
+    items+=("$(printf "$(ui_t cl_tmps)" "$n" "$sz")"); paths+=("TMPS")
   fi
 
   if [ -n "${DIR:-}" ]; then
     f=$(proc_log_path)
     if [ -f "$f" ]; then
-      items+=("处理日志 $(basename "$f") — $(du_total "$f")"); paths+=("LOGS")
+      items+=("$(printf "$(ui_t cl_logs)" "$(basename "$f")" "$(du_total "$f")")"); paths+=("LOGS")
     fi
     n=0; for f in "$(out_path)"/.tmp-*; do [ -e "$f" ] && n=$((n+1)); done
     if [ "$n" -gt 0 ]; then
       sz=$(du_total "$(out_path)"/.tmp-*)
-      items+=("中断残留的半成品 .tmp-*（输出目录）— ${n} 个，${sz}"); paths+=("TMPS_OUT")
+      items+=("$(printf "$(ui_t cl_tmps_out)" "$n" "$sz")"); paths+=("TMPS_OUT")
     fi
   fi
 
-  [ -f "$CONF" ] && { items+=("配置文件 config — 删了下次要重设目录和选项"); paths+=("CONF"); }
+  [ -f "$CONF" ] && { items+=("$(ui_t cl_conf)"); paths+=("CONF"); }
 
   hr
   if [ "${#items[@]}" -eq 0 ]; then
-    echo "  没有可清理的临时文件 ${S_OK}"
+    printf "$(ui_t cl_nothing)\n" "$S_OK"
     pause_; return 0
   fi
 
   # 统一用 ui_check：每项前 [ ]/[✓]，切换后光标停在原行
-  if ! ui_check "清理（不会碰视频）" "${items[@]}"; then return 0; fi
+  if ! ui_check "$(ui_t cl_title)" "${items[@]}"; then return 0; fi
   sel=()
   for i in "${CHECK_IDX[@]}"; do sel+=("${paths[$i]}"); done
 
   echo
-  echo "  将删除："
+  echo "$(ui_t cl_wipe)"
   for p in "${sel[@]}"; do
     case "$p" in
-      SCAN_ALL) echo "    · 所有扫描报告（主菜单不再显示上次结果）" ;;
-      PLAN_ALL) echo "    · 所有改名计划" ;;
-      RECENT)   echo "    · 最近目录记录" ;;
-      TMPS)     echo "    · 崩溃残留的临时文件" ;;
-      LOGS)     echo "    · 处理日志 $(basename "$(proc_log_path)")（删了只会丢掉重试失败的记录；成品还在，不会重做）" ;;
-      TMPS_OUT) echo "    · 输出目录里中断残留的半成品" ;;
-      CONF)     echo "    · 配置文件（下次启动要重新选目录）" ;;
+      SCAN_ALL) echo "$(ui_t cl_d_scan)" ;;
+      PLAN_ALL) echo "$(ui_t cl_d_plan)" ;;
+      RECENT)   echo "$(ui_t cl_d_recent)" ;;
+      TMPS)     echo "$(ui_t cl_d_tmps)" ;;
+      LOGS)     printf "$(ui_t cl_d_logs)\n" "$(basename "$(proc_log_path)")" ;;
+      TMPS_OUT) echo "$(ui_t cl_d_tmps_out)" ;;
+      CONF)     echo "$(ui_t cl_d_conf)" ;;
     esac
   done
-  ui_pick "确认删除" "删除" "$(ui_t ui_cancel)" || { echo "  已取消"; return 0; }
-  [ "$PICK_IDX" = "0" ] || { echo "  已取消"; return 0; }
+  ui_pick "$(ui_t cl_confirm)" "$(ui_t cl_delete)" "$(ui_t ui_cancel)" || { echo "  $(ui_t ui_cancelled)"; return 0; }
+  [ "$PICK_IDX" = "0" ] || { echo "  $(ui_t ui_cancelled)"; return 0; }
 
   for p in "${sel[@]}"; do
     case "$p" in
@@ -2760,7 +2904,7 @@ cleanup_menu() {
       CONF)     rm -f "$CONF" ;;
     esac
   done
-  echo "  ${S_OK} 清理完成"
+  printf "$(ui_t cl_done)\n" "$S_OK"
   pause_
 }
 
@@ -2769,15 +2913,15 @@ more_menu() {
   while true; do
     ui_clear
     hr
-    ui_pick "更多" \
-      "重试上次失败" \
-      "撤销上次改名" \
-      "查看所有路径" \
-      "清理临时文件 / 报告" \
-      "返回上级" || return 0
+    ui_pick "$(ui_t more_title)" \
+      "$(ui_t more_retry)" \
+      "$(ui_t more_undo)" \
+      "$(ui_t more_paths)" \
+      "$(ui_t more_cleanup)" \
+      "$(ui_t set_back)" || return 0
     case "$PICK_IDX" in
       0) retry_failed ;;
-      1) ui_pick "撤销上次改名" "撤销（把文件名改回去）" "$(ui_t ui_cancel)" || continue
+      1) ui_pick "$(ui_t more_undo_title)" "$(ui_t more_undo_run)" "$(ui_t ui_cancel)" || continue
          [ "$PICK_IDX" = "0" ] && { undo_rename; pause_; } ;;
       2) show_paths; pause_ ;;
       3) cleanup_menu ;;
