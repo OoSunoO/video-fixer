@@ -31,7 +31,8 @@ Enter
 Show
 
 # 启动：进入主菜单，已经选好目录
-Type "vf"
+# 用 --lang en 强制英文界面（README 主版本是英文）
+Type "vf --lang en"
 Enter
 Sleep 2s
 

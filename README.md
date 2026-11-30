@@ -2,17 +2,19 @@
 
 [![check](https://github.com/OoSunoO/video-fixer/actions/workflows/check.yml/badge.svg)](https://github.com/OoSunoO/video-fixer/actions/workflows/check.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#已知限制)
+[![platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#known-limitations)
 
-扫描一堆视频，判断哪些能修、怎么修，然后批量处理。
+English | [中文](README.zh-CN.md)
 
-典型场景：视频双击能打开，播放器却卡住、或者拖不动进度条。
+Scan a folder of videos, find out which ones are fixable and how, then process them in bulk.
 
-不转码、不改画质、不上传、不联网。
+Typical case: a video opens in the player but stutters, or the timeline cannot be scrubbed.
 
-![演示](demo.gif)
+No re-encoding, no quality loss, no uploads, no network.
 
-## 安装
+![demo](demo.gif)
+
+## Install
 
 ```bash
 brew install ffmpeg fzf python3
@@ -21,119 +23,127 @@ cd video-fixer
 ./vf
 ```
 
-想在任何目录直接用 `vf`：
+To run `vf` from anywhere:
 
 ```bash
 ln -sfn "$(pwd)/vf" ~/bin/vf
 ```
 
-不用编译，不用 `pip install`。删掉目录就是卸载。
+Nothing to compile, no `pip install`. Delete the folder to uninstall.
 
-## 用法
+## Usage
 
 ```bash
 ./vf
 ```
 
-主菜单：
+Main menu:
 
 ```
-  主菜单
-       操作                    当前
-    1) 选目录                  （未选）
-    2) 重新扫描                （未扫描）
-    3) 看结果明细
-    4) 开始处理                智能
-    5) 批量改名                不改名
-    6) 设置
-    7) 更多
-    8) 退出
+  Main menu
+       Action                  Current
+    1) Pick folder             (none)
+    2) Rescan                  (not scanned)
+    3) Details
+    4) Process                 Smart
+    5) Batch rename            No rename
+    6) Settings
+    7) More
+    8) Quit
 ```
 
-流程：**选目录 → 扫描 → 看明细 → 开始处理**。
+Flow: **pick a folder → scan → look at details → process**.
 
-按键：`↑↓` 选择，`Enter` 确认，`Esc` 返回。也可以直接打字搜索。
+Keys: `↑↓` to move, `Enter` to select, `Esc` to go back. You can also just start typing to search.
 
-### 扫描
+### Scanning
 
-扫描后按类别列出：
+Results are grouped by category:
 
 ```
-扫描结果：
-  无索引/碎片化    22 个   可重封装
-  后缀不符          4 个   可改名
-  文件头损坏        2 个   基本修不了，只能隔离
+Scan results:
+  OK                         1 files  nothing to do
+  No index / fragmented      1 files  remux fixes it
+  Extension mismatch         1 files  rename or remux
+  Broken header              1 files  usually unrepairable
 
-无索引/碎片化（22 个）：
-  · 电影A.mp4  — 索引在文件尾部，碎片化
-  · 电影B.mkv  — 缺 moov
+No index / fragmented (1):
+  · movie-a.mp4  — no index / fragmented
   ...
 ```
 
-### 处理
+### Processing
 
-| 模式 | 做什么 |
+| Mode | What it does |
 |---|---|
-| **智能**（默认） | 后缀不对就改后缀；索引坏了才重封装 |
-| 一律重封装 | 每个文件都完整重建一遍 |
+| **Smart** (default) | Fix the extension when it is wrong; remux only when the index is broken |
+| Always remux | Fully rebuild every file |
 
-开始前会让你确认范围，可以选：
+Before starting it asks for the scope:
 
-- 按当前设置全处理
-- 只处理某一类
-- 手动挑几个文件
+- everything under current settings
+- one category only
+- hand-picked files
 
-处理时逐个显示进度，结束后报告成功/失败/跳过各多少，失败的可以重试。
+Progress is shown per file. The summary reports succeeded / failed / skipped, and failures can be retried.
 
-### 批量改名
+### Batch rename
 
-三种规则：
+Three rule types:
 
-| 规则 | 说明 |
+| Rule | Description |
 |---|---|
-| 按建议 | 自动识别文件名里要剥离的片段 |
-| 正则 | 自己写 `sed` 表达式 |
-| 模板 | 用 `{name}`、`{ext}` 占位符 |
+| Suggested | Detects junk fragments to strip from names automatically |
+| Regex | Your own `sed` expression |
+| Template | Uses `{name}`, `{ext}` placeholders |
 
-操作顺序：预览 → 逐条确认 → 执行。
+Order: preview → confirm each → run.
 
-- 有冲突会先列出来，不会盲改
-- 改完有撤销日志，可以整个回滚
-- 只改文件名，不动文件内容
-- 想手动微调的话，会让你用编辑器打开计划逐行改
+- Conflicts are listed up front, nothing is renamed blind
+- A rename log is kept, the whole batch can be undone
+- Only filenames change, never file contents
+- To tweak individual names, it opens the plan in your editor line by line
 
-### 设置
+### Settings
 
-`6) 设置` 里可以改：处理哪些类型、处理方式、源文件去向、扫描范围、输出目录、是否强校验编码。
+`6) Settings` covers: which statuses to process, processing mode, where source files go, scan depth, output folder, and whether to verify decoding.
 
-## 配置
+## Configuration
 
-配置存在工具目录的 `config` 文件里，也可以全部通过菜单改。所有文件（配置、扫描报告、日志、临时文件）都在工具目录内，不写 `~/.config`、`~/.cache`。
+Config lives in a `config` file inside the tool folder, and everything is also editable from the menus. All files (config, scan reports, logs, temp files) stay inside the tool folder — nothing is written to `~/.config` or `~/.cache`.
 
-想换机器用，把整个目录拷走就行。
+To use it on another machine, copy the whole folder.
 
-## 安全
+## Interface language
 
-- 默认保留源文件，要移走或删除得自己显式设置
-- 处理失败时不动源文件
-- 删除前要手敲 `DELETE` 确认
-- 任何一步都能按 `Esc` 退
-
-## 已知限制
-
-- **只支持 macOS**（用了 BSD 的 `stat -f`）
-- **只能修索引问题**。数据本身损坏的，重封装也救不回来
-- **缺文件头的救不回来**（ffmpeg 读不出时长）
-- **不做转码**，要转码请直接用 ffmpeg
-
-## 开发
+The UI follows your system locale and defaults to English. Override it in `6) Settings`, or per-run:
 
 ```bash
-./vf-test     # 跑测试
-./vf-check    # 语法 + shellcheck + 规则 + 测试
-./scripts/make-demo.sh /tmp/vfdemo   # 生成演示用的假视频
+./vf --lang zh    # or en
 ```
 
-## 许可
+## Safety
 
-MIT，见 [LICENSE](LICENSE)。
+- Source files are kept by default; moving or deleting them is an explicit opt-in
+- A failed run never touches the source
+- Deleting requires typing `DELETE` to confirm
+- `Esc` backs out of any step
+
+## Known limitations
+
+- **macOS only** (relies on BSD `stat -f` and BSD `script`)
+- **Index problems only.** If the data itself is corrupt, remuxing will not save it
+- **Missing headers are unrecoverable** (ffmpeg cannot read the duration)
+- **No transcoding** — if you need that, use ffmpeg directly
+
+## Development
+
+```bash
+./vf-test     # run the test suite
+./vf-check    # syntax + shellcheck + custom rules + i18n self-check + tests
+./scripts/make-demo.sh /tmp/vfdemo   # generate fake videos for demos
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
