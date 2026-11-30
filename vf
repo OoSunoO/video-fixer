@@ -677,6 +677,35 @@ i18n_zh() {
   M_fs_opt_off='关 — 本地播放够用，写得更快（推荐）'
   M_fs_opt_on='开 — 网页/边下边播才需要，会多写一遍整文件'
   M_fs_set='  已设为 %s'
+  # show_plan
+  M_plan_empty='没有需要改名的文件。'
+  M_plan_title=' 改名预览（共 %s 个，显示前 %s）'
+  M_plan_more='  ...还有 %s 个'
+  M_plan_conflict='  %s %s 个目标名已存在，执行时会跳过：'
+  M_plan_dup='  %s %s 个新名字撞车（同一批里重名），执行时会跳过：'
+  # apply_plan
+  M_rename_skip_dup='  跳过（重名）: %s'
+  M_rename_fail='  失败: %s'
+  M_rename_done='改名完成：成功 %s，跳过 %s'
+  M_rename_log='日志: %s（菜单 6 可撤销）'
+  # rename_flow
+  M_flow_cnt_edited='%s %s 个（已按你在编辑器里的修改）'
+  M_flow_cnt='%s %s 个'
+  M_flow_confirm='确认改名'
+  M_flow_run='执行改名'
+  M_flow_edit='在编辑器里微调'
+  M_flow_cancel='  已取消，计划保留着，可以再预览或微调'
+  # edit_plan
+  M_edit_need_plan='先生成改名计划（1 / 2 / 3 任选一个）'
+  M_edit_need_tty='需要交互终端才能打开编辑器'
+  M_edit_no_editor='%s 找不到编辑器：%s（可用 EDITOR 环境变量指定）'
+  M_edit_hint1='# 只改 TAB 右边的新名字，左边的原文件名不要动。'
+  M_edit_hint2='# 删掉某一行 = 这个文件不改。改完保存退出即可。'
+  M_edit_hint3='# 分隔符必须是 TAB。'
+  M_edit_dup_name='  %s 有多个文件都叫「%s」，分不清要改哪个，已放弃，原计划没动'
+  M_edit_bad_row='  %s %s 行格式不对（必须是「原文件名 TAB 新名字」），已放弃，原计划没动'
+  M_edit_all_empty='  一行都没留，等于全部不改。已放弃，原计划没动'
+  M_edit_updated='  已按你的修改更新计划（%s 个）'
 }
 
 # shellcheck disable=SC2034
@@ -922,6 +951,35 @@ i18n_en() {
   M_fs_opt_off='Off -- fine for local playback, writes faster (recommended)'
   M_fs_opt_on='On -- needed for web streaming, rewrites the whole file'
   M_fs_set='  Set to %s'
+  # show_plan
+  M_plan_empty='Nothing to rename.'
+  M_plan_title=' Rename preview (%s files, first %s shown)'
+  M_plan_more='  ...%s more'
+  M_plan_conflict='  %s %s target names already exist, they will be skipped:'
+  M_plan_dup='  %s %s new names collide within this batch, they will be skipped:'
+  # apply_plan
+  M_rename_skip_dup='  Skipped (duplicate): %s'
+  M_rename_fail='  Failed: %s'
+  M_rename_done='Rename done: %s succeeded, %s skipped'
+  M_rename_log='Log: %s (menu 6 can undo)'
+  # rename_flow
+  M_flow_cnt_edited='%s %s files (using your edits from the editor)'
+  M_flow_cnt='%s %s files'
+  M_flow_confirm='Confirm rename'
+  M_flow_run='Run rename'
+  M_flow_edit='Fine-tune in editor'
+  M_flow_cancel='  Cancelled. The plan is kept -- you can preview or fine-tune again.'
+  # edit_plan
+  M_edit_need_plan='Build a rename plan first (pick 1 / 2 / 3)'
+  M_edit_need_tty='An interactive terminal is required to open the editor'
+  M_edit_no_editor='%s Editor not found: %s (you can set the EDITOR env var)'
+  M_edit_hint1='# Only edit the new name right of the TAB; leave the left column alone.'
+  M_edit_hint2='# Delete a line = do not rename that file. Save and quit when done.'
+  M_edit_hint3='# The separator must be a TAB.'
+  M_edit_dup_name='  %s Several files are all named "%s", cannot tell which one -- aborted, plan untouched'
+  M_edit_bad_row='  %s Line %s is malformed (must be "original name TAB new name"), aborted, plan untouched'
+  M_edit_all_empty='  Every line was removed, which means no rename at all. Aborted, plan untouched.'
+  M_edit_updated='  Plan updated with your edits (%s files)'
 }
 
 i18n_load() {
@@ -1910,26 +1968,26 @@ build_plan() {
 
 show_plan() {
   local plan cnt conflict dup; plan=$(plan_path)
-  [ -s "$plan" ] || { echo "没有需要改名的文件。"; return 1; }
+  [ -s "$plan" ] || { echo "$(ui_t plan_empty)"; return 1; }
   cnt=$(wc -l < "$plan" | tr -d ' ')
-  echo; hr; echo " 改名预览（共 ${cnt} 个，显示前 25）"; hr
+  echo; hr; printf "$(ui_t plan_title)\n" "$cnt" 25; hr
   # 紧凑单行：灰色旧名 → 加粗新名。一个文件一行，25 个只占 25 行
   head -25 "$plan" | awk -F'\t' -v d="$C_DIM" -v b="$C_B" -v r="$C_RST" '{
     o=$1; n=$2; sub(/.*\//,"",o); sub(/.*\//,"",n)
     printf "  %s%s%s → %s%s%s\n", d, o, r, b, n, r
   }'
-  [ "$cnt" -gt 25 ] && echo "  ...还有 $((cnt-25)) 个"
+  [ "$cnt" -gt 25 ] && printf "$(ui_t plan_more)\n" "$((cnt-25))"
   conflict=$(cut -f2 "$plan" | while IFS= read -r t; do [ -e "$t" ] && echo x; done | wc -l | tr -d ' ')
   dup=$(cut -f2 "$plan" | sort | uniq -d | wc -l | tr -d ' ')
   # 冲突要指到具体文件，只说「N 个会跳过」用户没法判断该怎么办
   if [ "${conflict:-0}" -gt 0 ]; then
-    echo "  ${S_WARN} ${conflict} 个目标名已存在，执行时会跳过："
+    printf "$(ui_t plan_conflict)\n" "$S_WARN" "$conflict"
     cut -f2 "$plan" | while IFS= read -r t; do
       [ -e "$t" ] && printf '      %s\n' "$(basename "$t")"
     done | head -5
   fi
   if [ "${dup:-0}" -gt 0 ]; then
-    echo "  ${S_WARN} ${dup} 个新名字撞车（同一批里重名），执行时会跳过："
+    printf "$(ui_t plan_dup)\n" "$S_WARN" "$dup"
     cut -f2 "$plan" | sort | uniq -d | while IFS= read -r t; do
       printf '      %s\n' "$(basename "$t")"
     done | head -5
@@ -1943,29 +2001,29 @@ apply_plan() {
   : > "$log"
   while IFS=$'\t' read -r old new; do
     [ -e "$old" ] || continue
-    if [ -e "$new" ]; then echo "  跳过（重名）: $(basename "$new")"; skip=$((skip+1)); continue; fi
+    if [ -e "$new" ]; then printf "$(ui_t rename_skip_dup)\n" "$(basename "$new")"; skip=$((skip+1)); continue; fi
     if mv "$old" "$new" 2>/dev/null; then printf '%s\t%s\n' "$old" "$new" >> "$log"; ok=$((ok+1))
-    else echo "  失败: $(basename "$old")"; skip=$((skip+1)); fi
+    else printf "$(ui_t rename_fail)\n" "$(basename "$old")"; skip=$((skip+1)); fi
   done < "$plan"
-  echo "改名完成：成功 ${ok}，跳过 ${skip}"
-  echo "日志: ${log}（菜单 6 可撤销）"
+  printf "$(ui_t rename_done)\n" "$ok" "$skip"
+  printf "$(ui_t rename_log)\n" "$log"
 }
 
 # 在编辑器里逐行微调（vidir 的做法）：规则算出来的名字个别不满意，
 # 不必推翻规则重来，直接改右边那一列
 edit_plan() {
   local plan; plan=$(plan_path)
-  [ -s "$plan" ] || { echo "先生成改名计划（1 / 2 / 3 任选一个）"; return 1; }
+  [ -s "$plan" ] || { echo "$(ui_t edit_need_plan)"; return 1; }
   # 编辑器从 /dev/tty 读写，判断也看它——管道喂输入时 stdin 不是 tty，但 /dev/tty 仍在
-  { : </dev/tty; } 2>/dev/null && { : >/dev/tty; } 2>/dev/null || { echo "需要交互终端才能打开编辑器"; return 1; }
+  { : </dev/tty; } 2>/dev/null && { : >/dev/tty; } 2>/dev/null || { echo "$(ui_t edit_need_tty)"; echo "需要交互终端才能打开编辑器"; return 1; }
   local ed="${EDITOR:-${VISUAL:-vi}}"
   command -v "${ed%% *}" >/dev/null 2>&1 || { echo "${S_ERR} 找不到编辑器：${ed}（可用 EDITOR=vim 指定）"; return 1; }
   local tmp; tmp=$(mktemp "$VF_TMPDIR/edit.XXXXXX") || return 1
   # 编辑器里只放文件名——改的是名字，不是路径，看全路径纯属干扰
   {
-    echo "# 只改 TAB 右边的新名字，左边的原文件名不要动。"
-    echo "# 删掉某一行 = 这个文件不改。改完保存退出即可。"
-    echo "# 分隔符必须是 TAB。"
+    echo "$(ui_t edit_hint1)"
+    echo "$(ui_t edit_hint2)"
+    echo "$(ui_t edit_hint3)"
     awk -F'\t' '{o=$1; n=$2; sub(/.*\//,"",o); sub(/.*\//,"",n); printf "%s\t%s\n", o, n}' "$plan"
   } > "$tmp"
   "$ed" "$tmp" </dev/tty >/dev/tty 2>&1
@@ -1989,17 +2047,17 @@ edit_plan() {
   done < "$tmp"
 
   if [ -n "$badname" ]; then
-    echo "  ${S_ERR} 有多个文件都叫「${badname}」，分不清要改哪个，已放弃，原计划没动"
+    printf "$(ui_t edit_dup_name)\n" "$S_ERR" "$badname"
     rm -f "$tmp" "$plan.$$"; return 1
   fi
   if [ "$bad" -gt 0 ]; then
-    echo "  ${S_ERR} ${bad} 行格式不对（必须是「原文件名 TAB 新名字」），已放弃，原计划没动"
+    printf "$(ui_t edit_bad_row)\n" "$S_ERR" "$bad"
     rm -f "$tmp" "$plan.$$"; return 1
   fi
-  [ -s "$plan.$$" ] || { echo "  一行都没留，等于全部不改。已放弃，原计划没动"; rm -f "$tmp" "$plan.$$"; return 1; }
+  [ -s "$plan.$$" ] || { echo "$(ui_t edit_all_empty)"; rm -f "$tmp" "$plan.$$"; return 1; }
   mv "$plan.$$" "$plan" || { rm -f "$tmp" "$plan.$$"; return 1; }
   rm -f "$tmp"
-  echo "  已按你的修改更新计划（$(wc -l < "$plan" | tr -d ' ') 个）"
+  printf "$(ui_t edit_updated)\n" "$(wc -l < "$plan" | tr -d ' ')"
   return 0
 }
 
@@ -2009,20 +2067,20 @@ rename_flow() {
   local mode="$1" word="${2:-需要改名}" cnt
   if [ "${PLAN_EDITED:-0}" = "1" ] && [ -s "$(plan_path)" ]; then
     cnt=$(wc -l < "$(plan_path)" | tr -d ' ')
-    echo "${word} ${cnt} 个（已按你在编辑器里的修改）"
+    printf "$(ui_t flow_cnt_edited)\n" "$word" "$cnt"
   else
     cnt=$(build_plan "$mode")
-    echo "${word} ${cnt} 个"
+    printf "$(ui_t flow_cnt)\n" "$word" "$cnt"
   fi
   # 确认页给「微调」这一条活路：规则算出来的名字个别不满意时，
   # 不用退出去重设规则，就地改完再看一遍
   while true; do
     show_plan || return 0
-    ui_pick "确认改名" "执行改名" "在编辑器里微调" "$(ui_t ui_cancel)" || return 0
+    ui_pick "$(ui_t flow_confirm)" "$(ui_t flow_run)" "$(ui_t flow_edit)" "$(ui_t ui_cancel)" || return 0
     case "$PICK_IDX" in
       0) apply_plan; return 0 ;;
       1) if edit_plan; then PLAN_EDITED=1; echo; else :; fi ;;
-      *) echo "  已取消，计划保留着，可以再预览或微调"; return 0 ;;
+      *) echo "$(ui_t flow_cancel)"; return 0 ;;
     esac
   done
 }
