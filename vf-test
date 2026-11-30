@@ -54,6 +54,9 @@ has(){ # has 描述 文本 子串
   case "$2" in *"$3"*) ok "$1" ;; *) ng "$1" "含「$3」" "$(printf '%s' "$2" | head -3 | tr '\n' ' ')" ;; esac
 }
 hasnt(){ case "$2" in *"$3"*) ng "$1" "不含「$3」" "实际包含";; *) ok "$1" ;; esac }
+cnt(){ # cnt 文本 子串 → 出现次数（回执去重用：累积 bug 会把这个数变大）
+  printf '%s' "$1" | grep -o -F -- "$2" | wc -l | tr -d ' '
+}
 
 # ---- 隔离环境 ----
 T=$(mktemp -d "${TMPDIR:-/tmp}/vft.XXXXXX") || exit 2
@@ -459,7 +462,7 @@ t_render(){
   reset_conf
   echo "${Y}── render ──${Z}"
   local o
-  eq "--version 带产品名" "Video Repair Utility  v1.4" "$("$TOOL" --version)"
+  eq "--version 带产品名" "Video Repair Utility  v1.5" "$("$TOOL" --version)"
 
   conf "$T/fix" 0 REINDEX move
   o=$(run '8')
@@ -551,6 +554,26 @@ t_i18n(){
   hasnt "无覆盖时回执不带警告"         "$on2" "takes precedence"
   hasnt "无覆盖时回执不带覆盖标记"     "$on2" "⚠"
   hasnt "无覆盖时回执不提环境变量"     "$on2" "环境变量"
+
+  # 回执去重：曾经回执是「即时打印」，下一帧清屏就抹掉 / 不清屏时越切越多，
+  # 连切三次会看到三条。现在回执进单槽、由下一帧渲染一次，只保留最后一次。
+  _i18n_conf "LANG_UI=zh\n"
+  local oa; oa=$(printf '6\n8\n2\n8\n1\n8\n2\n9\n8\n' | env -u LANG_UI "$TOOL" 2>&1)
+  eq "连切三次：回执只出现一次"         "1" "$(cnt "$oa" 'UI language set to')"
+  eq "连切三次：中间语言的回执不留痕"   "0" "$(cnt "$oa" '界面语言已设为')"
+
+  # 中文收尾同样只留一条，且回执照旧用最终语言（中文）输出
+  _i18n_conf "LANG_UI=en\n"
+  local ob; ob=$(printf '6\n8\n1\n8\n1\n8\n1\n9\n8\n' | env -u LANG_UI "$TOOL" 2>&1)
+  eq "中文界面连切三次：回执只出现一次" "1" "$(cnt "$ob" '界面语言已设为')"
+  has "中文界面回执用中文"              "$ob" "界面语言已设为：中文"
+  hasnt "中文界面切语言后无未翻译标记"  "$ob" "⟦"
+
+  # 冲突场景不许修好主回执又把提示搞成累积：两条都只能各出现一次
+  _i18n_conf "LANG_UI=zh\n"
+  local ob2; ob2=$(printf '6\n8\n1\n8\n1\n9\n8\n' | LANG_UI=en "$TOOL" 2>&1)
+  eq "冲突场景连切两次：「已保存」只出现一次"     "1" "$(cnt "$ob2" 'Saved:')"
+  eq "冲突场景连切两次：环境变量提示只出现一次"   "1" "$(cnt "$ob2" 'takes precedence')"
 }
 
 # ============================================================

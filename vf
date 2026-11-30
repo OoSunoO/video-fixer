@@ -78,7 +78,7 @@ umask 077
 # ============================================================
 
 set -u
-VERSION="1.4"
+VERSION="1.5"
 TOOLS_BRAND="SOLARUMA TOOLS"       # 工具集标识（弱化显示）
 TOOL_TITLE="VIDEO REPAIR"          # 当前工具名（视觉主体）
 TOOL_PRODUCT="Video Repair Utility"
@@ -248,6 +248,17 @@ disk_free_kb() {
 ui_clear() {
   if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then printf '\033[H\033[2J'; fi
   return 0
+}
+
+# 一次性回执：单槽，只存「最新一条」——用赋值覆盖，绝不拼接。
+# 回执不能即时打印：那样它只活在「上一帧」和「下一次清屏」之间——TTY 里一闪就被
+# 下一帧的 ui_clear 抹掉，不清屏的输出（管道 / TERM=dumb）里则每操作一次多一行、
+# 越堆越多。改成挂到菜单帧里渲染一次再清空：连切多少次都只剩最后一条。
+UI_NOTICE=""
+ui_notice_flush() {
+  [ -n "$UI_NOTICE" ] || return 0
+  printf '%s\n' "$UI_NOTICE"
+  UI_NOTICE=""
 }
 
 ui_pick() {
@@ -2860,13 +2871,16 @@ EOF
          save_conf
          # 立刻重算并重载文案：两个菜单每轮都调 ui_t，下一屏就是新语言
          resolve_lang; i18n_load
+         # 回执进单槽，由下一帧渲染（见 ui_notice_flush）：连切多次只留最后一条。
          # 环境变量压着时只能说「已保存」：用户看到的界面不会跟着变，
          # 写「已设为 English」就是在撒谎
          if lang_env_conflict; then
-           printf "$(ui_t lang_set_saved)\n" "$(lang_label "$LANG_UI")"
-           printf "$(ui_t lang_env_note)\n" "$LANG_UI_ENV" "$(lang_label "$VF_LANG")"
+           local _r1 _r2
+           _r1=$(printf "$(ui_t lang_set_saved)" "$(lang_label "$LANG_UI")")
+           _r2=$(printf "$(ui_t lang_env_note)" "$LANG_UI_ENV" "$(lang_label "$VF_LANG")")
+           UI_NOTICE="$_r1"$'\n'"$_r2"
          else
-           printf "$(ui_t lang_set)\n" "$(lang_label "$LANG_UI")"
+           UI_NOTICE="$(printf "$(ui_t lang_set)" "$(lang_label "$LANG_UI")")"
          fi ;;
       9) return ;;
     esac
@@ -3308,6 +3322,8 @@ while true; do
     brand_line
   fi
   hr
+  # 一次性回执（语言设置等）挂在帧里：这一帧打一次就清空，不跨帧累积
+  ui_notice_flush
   # 状态不再各占一行——直接排在对应菜单项右边，一眼对应上「这一项现在是什么」
   _H_txt=""; _H_stale=0
   if [ -s "$REPORT" ]; then
