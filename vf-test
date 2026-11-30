@@ -483,7 +483,7 @@ t_render(){
   reset_conf
   echo "${Y}── render ──${Z}"
   local o
-  eq "--version 带产品名" "Video Repair Utility  v1.7" "$("$TOOL" --version)"
+  eq "--version 带产品名" "Video Repair Utility  v1.8" "$("$TOOL" --version)"
 
   conf "$T/fix" 0 REINDEX move
   o=$(run '8')
@@ -619,6 +619,8 @@ t_frame(){
   eq "主菜单帧分隔线 = 1 条（和 1.4 一致）"   "1" "$(hr_cnt "$fr")"
   eq "帧序：回执 → 分隔线（回执不压在杠下面）" "notice|hr" "$(frame_roles "$fr")"
   has "回执本身不带横线"                     "$fr" "  界面语言已设为：中文"
+  # v1.8：回执帧顶部不再有品牌行（用户报「和 banner 下面的那条重了」）
+  eq "回执帧里没有品牌行"                    "0" "$(cnt "$fr" 'SOLARUMA')"
   # 整段的分隔线总数 = 帧数，多画一条就会被这条抓住
   eq "整段分隔线总数 = 帧数（5）"            "5" "$(hr_cnt "$op")"
 
@@ -629,6 +631,7 @@ t_frame(){
   eq "英文界面主菜单帧分隔线 = 1 条"          "1" "$(hr_cnt "$fe")"
   eq "英文界面帧序：回执 → 分隔线"            "notice|hr" "$(frame_roles "$fe")"
   eq "英文界面品牌行 = 1 条"                  "1" "$(cnt "$oe" 'SOLARUMA TOOLS')"
+  eq "英文界面回执帧里没有品牌行"             "0" "$(cnt "$fe" 'SOLARUMA')"
   has "英文回执是普通文本行"                 "$fe" "UI language set to: English"
   hasnt "英文界面无未翻译标记"               "$oe" "⟦"
 
@@ -691,6 +694,9 @@ for l in lines[:3]:
 print("notice=%d" % txt.count("UI language set to"))
 print("frame_hr=%d" % sum(1 for l in lines if l and set(l) == {"─"}))
 print("order=%s" % "|".join(roles))
+# 回执帧里还剩几条品牌行（v1.8 要求 0：字标不再压在回执上面）
+print("notice_brand=%d" % sum(1 for l in lines
+                             if "SOLARUMA TOOLS" in l or "VIDEO REPAIR" in l))
 print("clears=%d" % txt.count(clear))
 print("placeholder=%d" % (txt.count("⟦") + txt.count("⟧")))
 print("head=%s" % " / ".join(lines[:3]))
@@ -708,7 +714,10 @@ PTYPY
   fi
   eq "pty：回执只出现一次"              "1" "$(g notice)"
   eq "pty：主菜单帧只有 1 条分隔线"      "1" "$(g frame_hr)"
-  eq "pty：帧序 品牌行→回执→分隔线"      "brand|notice|hr" "$(g order)"
+  # v1.8：回执帧顶部不再压一条品牌行（用户报「和 banner 下面的那条重了」）。
+  # 帧头两行就是 回执 → 分隔线；第三行是紧随其后的收尾语（☀ ...）。
+  eq "pty：帧序 回执→分隔线"            "notice|hr" "$(g order | cut -d'|' -f1,2)"
+  eq "pty：回执帧内品牌行 = 0 条"        "0" "$(g notice_brand)"
   eq "pty：走的是清屏重绘（真 TTY 路径）" "1" "$([ "$(g clears)" -gt 0 ] && echo 1 || echo 0)"
   eq "pty：无 ⟦…⟧ 占位符"               "0" "$(g placeholder)"
 }
@@ -826,6 +835,98 @@ BANNERPTY
     eq "E pty ${c}×${r}：走完退出"             "1" "$(bg quit)"
     # 真终端里每帧清屏后重画一行是对的：两帧各一条，但任一帧都 ≤ 1
     eq "E pty ${c}×${r}：2 帧共 2 条（每帧 1 条）" "2" "$(bg brand_total)"
+  done
+
+  # ---- F：切一次语言再回主菜单（用户报的就是这条路）----
+  # v1.8 的规则：回执帧顶部不许再压一条品牌行。真终端里那条字标和 banner
+  # 自带的那条是同一行字，屏幕上看着就是「重了」。
+  cat > "$T/langpty.py" <<'LANGPTY'
+import os, pty, re, select, sys, unicodedata, fcntl, termios, struct
+tool, conf, cache, stub, cols, rows = sys.argv[1:7]
+cols, rows = int(cols), int(rows)
+queue = conf + ".picks"
+# zh 起点 → 切成 English（回执用新语言）→ 返回 → 再进一次设置 → 返回 → 退出
+open(queue, "w").write("\n".join(
+    ["设置", "界面语言", "English", "Back", "Settings", "Back", "Quit"]) + "\n")
+env = dict(os.environ)
+env.update({"TERM": "xterm-256color", "VF_CONF": conf, "VF_CACHE": cache,
+            "COLUMNS": str(cols), "LINES": str(rows), "VF_PICKQUEUE": queue,
+            "PATH": stub + ":" + env.get("PATH", "/usr/bin:/bin")})
+env.pop("LANG_UI", None)
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvpe(tool, [tool], env)
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+buf = b""
+while True:
+    r, _, _ = select.select([fd], [], [], 20)
+    if not r:
+        break
+    try:
+        d = os.read(fd, 65536)
+    except OSError:
+        break
+    if not d:
+        break
+    buf += d
+os.waitpid(pid, 0)
+txt = buf.decode("utf-8", "replace")
+clear = "\x1b[H\x1b[2J"
+segs = txt.split(clear)[1:]
+esc = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07")
+
+def dw(s):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+
+def brand(l):
+    return ("SOLARUMA TOOLS" in l) or ("VIDEO REPAIR" in l)
+
+frames = []
+for seg in segs:
+    lines = [l.replace("\r", "").rstrip() for l in esc.sub("", seg).split("\n")]
+    frames.append([l for l in lines if l.strip()])
+
+notice = None          # 带「已设为 English」的那一帧
+bye = None             # 收尾那一帧（回执之后的下一帧主菜单）
+for f in frames:
+    if notice is None and any("UI language set to" in l for l in f):
+        notice = f
+    if any("☀" in l for l in f):
+        bye = f
+overflow = 0
+for f in frames:
+    for l in f:
+        if ("SOLARUMA" in l or "VIDEO" in l) and dw(l) > cols:
+            overflow += 1
+print("frames=%d" % len(frames))
+print("notice=%d" % txt.count("UI language set to"))
+print("maxbrand=%d" % max([sum(1 for l in f if brand(l)) for f in frames] + [0]))
+print("notice_brand=%d" % (-1 if notice is None else sum(1 for l in notice if brand(l))))
+print("notice_hr=%d" % (-1 if notice is None else sum(1 for l in notice if l and set(l) == {"─"})))
+print("post_brand=%d" % (-1 if bye is None else sum(1 for l in bye if brand(l))))
+print("art=%d" % txt.count("╚════██║"))
+print("overflow=%d" % overflow)
+print("quit=%d" % (1 if "☀" in txt else 0))
+LANGPTY
+
+  local fsz fc fr2 want2 fo
+  for fsz in "80 40 1" "58 24 0" "36 24 0"; do
+    set -- $fsz; fc=$1; fr2=$2; want2=$3
+    printf "DIR=''\nDEPTH=1\nSTATUSES='REINDEX,EXT'\nAFTER=keep\nACTION=rename\nLANG_UI=zh\n" > "$VF_CONF"
+    fo=$(python3 "$T/langpty.py" "$TOOL" "$VF_CONF" "$VF_CACHE" "$T/bin" "$fc" "$fr2" 2>&1)
+    local rc3=$?
+    if [ "$rc3" -ne 0 ]; then
+      ng "F pty ${fc}×${fr2}：用例能跑完" "正常退出" "$(printf '%s' "$fo" | tail -2)"; continue
+    fi
+    fg(){ printf '%s\n' "$fo" | sed -n "s/^$1=//p" | head -1; }
+    eq "F pty ${fc}×${fr2}：任一帧品牌行 ≤ 1"      "1" "$([ "$(fg maxbrand)" -le 1 ] && echo 1 || echo 0)"
+    eq "F pty ${fc}×${fr2}：回执帧品牌行 = 0 条"    "0" "$(fg notice_brand)"
+    eq "F pty ${fc}×${fr2}：回执帧分隔线 = 1 条"    "1" "$(fg notice_hr)"
+    eq "F pty ${fc}×${fr2}：回执整场只 1 次"        "1" "$(fg notice)"
+    eq "F pty ${fc}×${fr2}：回执之后品牌行回来 = 1" "1" "$(fg post_brand)"
+    eq "F pty ${fc}×${fr2}：大字块 $want2 个"       "$want2" "$(fg art)"
+    eq "F pty ${fc}×${fr2}：品牌行没有超宽折行"     "0" "$(fg overflow)"
+    eq "F pty ${fc}×${fr2}：走完退出"               "1" "$(fg quit)"
   done
 }
 

@@ -78,7 +78,7 @@ umask 077
 # ============================================================
 
 set -u
-VERSION="1.7"
+VERSION="1.8"
 TOOLS_BRAND="SOLARUMA TOOLS"       # 工具集标识（弱化显示）
 TOOL_TITLE="VIDEO REPAIR"          # 当前工具名（视觉主体）
 TOOL_PRODUCT="Video Repair Utility"
@@ -86,9 +86,9 @@ TOOL_TAGLINE="Repair damaged video files."
 
 # 版式阈值：终端一窄，终端自己就会把长行折成两行，一条标题看着就是两条。
 # 这几个数放在最前面——ui_term_size() 也要用（量不到 sane 宽度时按默认处理）。
-BRAND_MIN_COLS=37     # 「SOLARUMA TOOLS · VIDEO REPAIR  v1.7」
-BRAND_MID_COLS=30     # 「SOLARUMA · VIDEO REPAIR v1.7」
-BRAND_TINY_COLS=20    # 「VIDEO REPAIR  v1.7」
+BRAND_MIN_COLS=37     # 「SOLARUMA TOOLS · VIDEO REPAIR  v1.8」
+BRAND_MID_COLS=30     # 「SOLARUMA · VIDEO REPAIR v1.8」
+BRAND_TINY_COLS=20    # 「VIDEO REPAIR  v1.8」
 BANNER_MIN_COLS=71    # figlet 大字块（含两格缩进）实际占的列数
 BANNER_MIN_ROWS=16    # 比这更矮就把菜单挤没了，大字块退化成一行
 
@@ -302,6 +302,9 @@ ui_notice_flush() {
   printf '%s\n' "$UI_NOTICE"
   UI_NOTICE=""
 }
+# 这一帧顶部要不要写回执（主循环在用 flush 之前先问一句）：
+# 回执帧不再画品牌行，见主循环里的注释。
+ui_notice_pending() { [ -n "$UI_NOTICE" ]; }
 
 ui_pick() {
   local prompt="$1"; shift
@@ -3395,10 +3398,14 @@ while true; do
     VF_BANNER_DONE=1
     # 真终端给完整 banner（终端不够宽时 show_banner 自己退化成一行）；管道里给一行纯文本
     if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then show_banner; else brand_line; fi
-  elif [ "$_vf_cleared" = "1" ]; then
+  elif [ "$_vf_cleared" = "1" ] && ! ui_notice_pending; then
+    # 回执帧例外：屏幕顶部已经是「界面语言已设为：中文」，上面再压一条字标，
+    # 和 banner 自带的那条字标就是同一行字（v1.8 用户反馈：两条重了）。
+    # 回执独占帧顶，品牌行下一帧照常回来（v1.7 的「每帧一条」不变）。
     brand_line
   fi
-  # 一次性回执（语言设置等）：作为普通一行排在品牌行下面、分隔线上面。
+  # 一次性回执（语言设置等）：排在帧顶、分隔线上面。回执帧不画品牌行，
+  # 所以它就是这一帧的第一行——上面不会再有第二条字标。
   # 必须排在 hr 之前——排在 hr 之后，回执正压在一条横线底下（58 列终端里
   # 还和 fzf 自己画的那条几乎一样宽），看起来就是「回执上面多了几道杠」。
   ui_notice_flush
