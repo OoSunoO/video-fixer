@@ -2214,8 +2214,7 @@ KNOWN = []
 _slp = os.environ.get('VF_STRIPLIST', '')
 if _slp and os.path.exists(_slp):
     with open(_slp, encoding='utf-8') as _f:
-        KNOWN = [l.strip() for l in _f if l.strip()]',
-         '[未删减泄露]','未经审查泄露','未删减泄露','HD中字','HD完整版']
+        KNOWN = [l.strip() for l in _f if l.strip()]
 cand = collections.Counter()
 for n in names:
     hit = set(k for k in KNOWN if k in n)

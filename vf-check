@@ -68,7 +68,43 @@ else
   fail=$((fail+1))
 fi
 
-# ── 5. 测试 ────────────────────────────────────────────────
+# ── 5. 内嵌 Python 语法 ────────────────────────────────────
+# vf 里嵌了 python3 heredoc 和 python3 -c，bash -n 看不见它们。
+# 曾经有一段 Python 语法坏了却一路过关，功能整块崩溃才被发现。
+if out=$(python3 - "$PWD/vf" <<'PYCHK'
+import re, sys, ast
+src = open(sys.argv[1], encoding='utf-8').read()
+bad, total = 0, []
+# 1) heredoc 块：python3 ... <<'TAG' ... TAG
+for m in re.finditer(r"python3[^\n]*<<'([A-Za-z_]+)'\n(.*?)\n\1", src, re.S):
+    total.append(m.start())
+    try:
+        ast.parse(m.group(2))
+    except SyntaxError as e:
+        ln = src[:m.start()].count('\n') + 1
+        print('    vf 第 %d 行起的 Python: %s（段内第 %s 行）' % (ln, e.msg, e.lineno))
+        bad += 1
+# 2) 内联 python3 -c '...'（单引号内、无嵌套引号）
+for m in re.finditer(r"python3 -c '([^']*)'", src):
+    total.append(m.start())
+    try:
+        ast.parse(m.group(1))
+    except SyntaxError as e:
+        ln = src[:m.start()].count('\n') + 1
+        print('    vf 第 %d 行的内联 Python: %s' % (ln, e.msg))
+        bad += 1
+print('%d 段内嵌 Python 语法正确' % len(total))
+sys.exit(1 if bad else 0)
+PYCHK
+); then
+  printf '  ✓ %s\n' "$out"
+else
+  printf '  ✗ 内嵌 Python 语法错误\n'
+  printf '%s\n' "$out" | sed 's/^/     /'
+  fail=$((fail+1))
+fi
+
+# ── 6. 测试 ────────────────────────────────────────────────
 step "4/4  测试（vf-test）"
 if [ ! -x ./vf-test ]; then
   bad "vf-test 不存在或不可执行"
