@@ -628,6 +628,18 @@ i18n_zh() {
   M_detail_title='看哪一类'
   M_detail_hdr='  %s（%s 个）'
   M_detail_more='  ...还有 %s 个'
+  # settings_menu
+  M_set_statuses='处理哪些状态'
+  M_set_action='处理方式'
+  M_set_after='源文件去向'
+  M_set_depth='扫描范围'
+  M_set_paths='路径设置'
+  M_set_decode='解码检查'
+  M_set_faststart='索引前置'
+  M_set_back='返回上级'
+  M_set_col_item='项'
+  M_set_title='设置'
+  M_ui_back_arrow='← 返回'
 }
 
 # shellcheck disable=SC2034
@@ -824,6 +836,18 @@ i18n_en() {
   M_detail_title='Which category?'
   M_detail_hdr='  %s (%s files)'
   M_detail_more='  ...%s more'
+  # settings_menu
+  M_set_statuses='Statuses'
+  M_set_action='Method'
+  M_set_after='Source files'
+  M_set_depth='Scan depth'
+  M_set_paths='Paths'
+  M_set_decode='Decode check'
+  M_set_faststart='Faststart'
+  M_set_back='Back'
+  M_set_col_item='Item'
+  M_set_title='Settings'
+  M_ui_back_arrow='← Back'
 }
 
 i18n_load() {
@@ -990,11 +1014,12 @@ status_short() {
 }
 
 statuses_short() {
-  local out="" k
+  local out="" k sep
+  sep=$(ui_t list_sep)   # 中文顿号 / 英文逗号+空格，别硬编码
   for k in REINDEX EXT BADDECODE BROKEN; do
     case ",${STATUSES}," in *",$k,"*)
       case "$k" in
-        REINDEX|EXT|BADDECODE|BROKEN) out="${out:+$out,}$(ui_t "s$k")" ;;
+        REINDEX|EXT|BADDECODE|BROKEN) out="${out:+$out$sep}$(ui_t "s$k")" ;;
       esac ;;
     esac
   done
@@ -1964,7 +1989,7 @@ $(printf '%s\t%s\n' \
   "撤销上次改名" "" \
   "在编辑器里微调" "" \
   "保留原片名" "" \
-  "返回上级" "" | two_col)
+  "$(ui_t set_back)" "" | two_col)
 EOF
     UI_COLHEAD="$(printf '%s\t%s' '项' '当前规则' | two_col)"
     ui_pick "批量重命名" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
@@ -2090,7 +2115,7 @@ pick_dir() {
   disp+=("$(ui_t ui_back)")
 
   hr
-  UI_COLHEAD="$(printf '%s\t%s' '项' '当前' | two_col)"
+  UI_COLHEAD="$(printf '%s\t%s' "$(ui_t set_col_item)" "$(ui_t col_current)" | two_col)"
   ui_pick "选择目录" "${disp[@]}" || { UI_COLHEAD=""; return 1; }
   UI_COLHEAD=""
   [ "$PICK_IDX" -ge "${#pathes[@]}" ] && return 1
@@ -2155,9 +2180,9 @@ $(printf '%s\t%s\n' \
   "处理日志" "$([ -n "$LOGPATH" ] && printf '%s' "${LOGPATH##*/}" || printf '默认')" \
   "报告目录" "$([ -n "$REPORTDIR" ] && short_dir "$REPORTDIR" || printf '默认')" \
   "查看完整路径" "" \
-  "返回上级" "" | two_col)
+  "$(ui_t set_back)" "" | two_col)
 EOF
-    UI_COLHEAD="$(printf '%s\t%s' '项' '当前' | two_col)"
+    UI_COLHEAD="$(printf '%s\t%s' "$(ui_t set_col_item)" "$(ui_t col_current)" | two_col)"
     ui_pick "路径设置" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
     UI_COLHEAD=""
     c=$((PICK_IDX+1))
@@ -2198,17 +2223,17 @@ settings_menu() {
     _mi=()
     while IFS= read -r _l || [ -n "$_l" ]; do [ -n "$_l" ] && _mi+=("$_l"); done <<EOF
 $(printf '%s\t%s\n' \
-  "处理哪些状态" "$(statuses_short)" \
-  "处理方式" "$(action_short)" \
-  "源文件去向" "$(after_short)" \
-  "扫描范围" "$(depth_label)" \
-  "路径设置" "" \
-  "解码检查" "$(onoff "$CHECK_DECODE")" \
-  "索引前置" "$(onoff "$FASTSTART")" \
-  "返回上级" "" | two_col)
+  "$(ui_t set_statuses)" "$(statuses_short)" \
+  "$(ui_t set_action)" "$(action_short)" \
+  "$(ui_t set_after)" "$(after_short)" \
+  "$(ui_t set_depth)" "$(depth_label)" \
+  "$(ui_t set_paths)" "" \
+  "$(ui_t set_decode)" "$(onoff "$CHECK_DECODE")" \
+  "$(ui_t set_faststart)" "$(onoff "$FASTSTART")" \
+  "$(ui_t set_back)" "" | two_col)
 EOF
-    UI_COLHEAD="$(printf '%s\t%s' '项' '当前' | two_col)"
-    ui_pick "设置" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
+    UI_COLHEAD="$(printf '%s\t%s' "$(ui_t set_col_item)" "$(ui_t col_current)" | two_col)"
+    ui_pick "$(ui_t set_title)" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
     UI_COLHEAD=""
     c=$((PICK_IDX+1))
     case "$c" in
@@ -2237,7 +2262,7 @@ EOF
       2) ui_pick "处理方式" \
            "智能（推荐）— 后缀不对就改后缀；索引坏了才重封装" \
            "一律重封装 — 不管什么状态都重新封装一遍，文件格式不变" \
-           "← 返回" || continue
+           "$(ui_t ui_back_arrow)" || continue
          case "$PICK_IDX" in
            0) ACTION="rename" ;;
            1) ACTION="remux" ;;
@@ -2248,7 +2273,7 @@ EOF
            "留在原地 — 最保守，什么都不动" \
            "移到 $QDIR_NAME/ — 推荐，主目录只留正常文件" \
            "删除（要再手敲 DELETE）" \
-           "← 返回" || continue
+           "$(ui_t ui_back_arrow)" || continue
          case "$PICK_IDX" in
            3) continue ;;
            0) AFTER="keep"; save_conf; echo "  已设为：留在原地" ;;
@@ -2273,7 +2298,7 @@ EOF
       6) ui_pick "解码检查" \
            "关 — 只看文件头，快" \
            "开（慢，逐个真解码 30 秒）" \
-           "← 返回" || continue
+           "$(ui_t ui_back_arrow)" || continue
          case "$PICK_IDX" in
            0) CHECK_DECODE="0" ;;
            1) CHECK_DECODE="1" ;;
@@ -2283,7 +2308,7 @@ EOF
       7) ui_pick "索引前置" \
            "关 — 本地播放够用，写得更快（推荐）" \
            "开 — 网页/边下边播才需要，会多写一遍整文件" \
-           "← 返回" || continue
+           "$(ui_t ui_back_arrow)" || continue
          case "$PICK_IDX" in
            0) FASTSTART="0" ;;
            1) FASTSTART="1" ;;
