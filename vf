@@ -615,6 +615,19 @@ i18n_zh() {
   M_ep_pause='\n  按回车回到菜单 '
   M_ep_log='日志: %s'
   M_ep_failed_hdr='  失败的（菜单 7 可以重试）：'
+  # choose_scope
+  M_scope_cur='按当前设置（%s）— %s 个'
+  M_scope_only='只处理「%s」（%s 个）'
+  M_scope_pick='手动挑文件（可多选）'
+  M_scope_title='处理范围'
+  # menu_detail
+  M_detail_scan_first='先扫描'
+  M_detail_row='  %s  %s 个'
+  M_detail_opt='%s（%s 个）'
+  M_detail_empty='  报告是空的'
+  M_detail_title='看哪一类'
+  M_detail_hdr='  %s（%s 个）'
+  M_detail_more='  ...还有 %s 个'
 }
 
 # shellcheck disable=SC2034
@@ -798,6 +811,19 @@ i18n_en() {
   M_ep_pause='\n  Press Enter to return '
   M_ep_log='Log: %s'
   M_ep_failed_hdr='  Failed (menu 7 can retry):'
+  # choose_scope
+  M_scope_cur='Current settings (%s) -- %s files'
+  M_scope_only='%s only (%s files)'
+  M_scope_pick='Pick files manually (multi-select)'
+  M_scope_title='Processing scope'
+  # menu_detail
+  M_detail_scan_first='Scan first'
+  M_detail_row='  %s  %s files'
+  M_detail_opt='%s (%s files)'
+  M_detail_empty='  The report is empty'
+  M_detail_title='Which category?'
+  M_detail_hdr='  %s (%s files)'
+  M_detail_more='  ...%s more'
 }
 
 i18n_load() {
@@ -2320,18 +2346,18 @@ choose_scope() {
   PICKLIST=""
   SCOPE_STATUSES="$STATUSES"
   n=$(awk -F'\t' -v s="$STATUSES" 'BEGIN{k=split(s,a,","); for(i=1;i<=k;i++) w[a[i]]=1} w[$1]{c++} END{print c+0}' "$REPORT")
-  opts=("按当前设置（$(status_list_label "$STATUSES")）— ${n} 个"); ids=("CUR")
+  opts=("$(printf "$(ui_t scope_cur)" "$(status_list_label "$STATUSES")" "$n")"); ids=("CUR")
   allst=(REINDEX EXT BADDECODE BROKEN)
   for st in "${allst[@]}"; do
     n=$(grep -ac "^$st" "$REPORT" 2>/dev/null); n=${n:-0}
     [ "$n" -gt 0 ] || continue
-    opts+=("只处理「$(status_label "$st")」（${n} 个）"); ids+=("$st")
+    opts+=("$(printf "$(ui_t scope_only)" "$(status_label "$st")" "$n")"); ids+=("$st")
   done
-  opts+=("手动挑文件（可多选）"); ids+=("PICK")
+  opts+=("$(ui_t scope_pick)"); ids+=("PICK")
   opts+=("$(ui_t ui_back)"); ids+=("BACK")
 
   hr
-  ui_pick "处理范围" "${opts[@]}" || return 1
+  ui_pick "$(ui_t scope_title)" "${opts[@]}" || return 1
   case "${ids[$PICK_IDX]}" in
     CUR)  SCOPE_STATUSES="$STATUSES" ;;
     PICK) pick_files || return 1 ;;
@@ -2432,30 +2458,30 @@ scan_and_offer() {
 }
 
 menu_detail() {
-  [ -s "$REPORT" ] || { echo "先扫描"; pause_; return; }
+  [ -s "$REPORT" ] || { echo "$(ui_t detail_scan_first)"; pause_; return; }
   local n st cnt
   local -a opts=() ids=()
   # 固定顺序：先正常，再从轻到重。零项不显示，跟处理汇总同一规矩
   echo; hr
   for st in OK REINDEX EXT BADDECODE BROKEN; do
     cnt=$(awk -F'\t' -v k="$st" '$1==k{n++} END{print n+0}' "$REPORT")
-    [ "${cnt:-0}" -gt 0 ] && printf '  %s  %d 个\n' "$(status_label "$st")" "$cnt"
+    [ "${cnt:-0}" -gt 0 ] && printf "$(ui_t detail_row)\n" "$(status_label "$st")" "$cnt"
   done
   hr
   # 选择器直接用界面词 + 数量，不摆内部状态码
   for st in REINDEX EXT BADDECODE BROKEN OK; do
     cnt=$(awk -F'\t' -v k="$st" '$1==k{n++} END{print n+0}' "$REPORT")
     [ "${cnt:-0}" -gt 0 ] || continue
-    opts+=("$(status_label "$st")（${cnt} 个）"); ids+=("$st")
+    opts+=("$(printf "$(ui_t detail_opt)" "$(status_label "$st")" "$cnt")"); ids+=("$st")
   done
-  [ "${#opts[@]}" -eq 0 ] && { echo "  报告是空的"; pause_; return; }
+  [ "${#opts[@]}" -eq 0 ] && { echo "$(ui_t detail_empty)"; pause_; return; }
   opts+=("$(ui_t ui_back)"); ids+=("BACK")
   UI_COLHEAD=""
-  ui_pick "看哪一类" "${opts[@]}" || return 0
+  ui_pick "$(ui_t detail_title)" "${opts[@]}" || return 0
   st="${ids[$PICK_IDX]:-BACK}"
   [ "$st" = "BACK" ] && return 0
   n=$(awk -F'\t' -v k="$st" '$1==k{n++} END{print n+0}' "$REPORT")
-  echo; echo "  $(status_label "$st")（${n} 个）"; hr
+  echo; printf "$(ui_t detail_hdr)\n" "$(status_label "$st")" "$n"; hr
   # 只显示文件名——完整路径一行顶到屏幕外；太长的中间省略，保住头尾和扩展名
   grep -a "^$st" "$REPORT" | head -40 | python3 -c '
 import sys, unicodedata
@@ -2483,7 +2509,7 @@ for line in sys.stdin:
     if len(f) > 1 and f[1] not in ("-", ""):
         print("     " + f[1])
 '
-  [ "${n:-0}" -gt 40 ] && echo "  ...还有 $((n-40)) 个"
+  [ "${n:-0}" -gt 40 ] && printf "$(ui_t detail_more)\n" "$((n-40))"
   pause_
 }
 
