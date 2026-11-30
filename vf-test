@@ -57,6 +57,18 @@ hasnt(){ case "$2" in *"$3"*) ng "$1" "不含「$3」" "实际包含";; *) ok "$
 cnt(){ # cnt 文本 子串 → 出现次数（回执去重用：累积 bug 会把这个数变大）
   printf '%s' "$1" | grep -o -F -- "$2" | wc -l | tr -d ' '
 }
+# 整行都是「─」的行数（分隔线）。只认一整行，避免把含横线的文案算进来。
+hr_cnt(){ printf '%s\n' "$1" | grep -c '^─\+$' ; }
+# 取输出里最后一次主菜单帧：从最后一条品牌行到结尾
+frame_last(){ printf '%s\n' "$1" | awk '/SOLARUMA TOOLS · VIDEO REPAIR/{st=NR} {a[NR]=$0} END{for(i=st;i<=NR;i++) print a[i]}'; }
+# 帧的头三行是什么：brand / notice / hr / item
+frame_roles(){
+  printf '%s\n' "$1" | head -3 | awk '
+    /SOLARUMA TOOLS · VIDEO REPAIR/ {print "brand"; next}
+    /^─+$/                          {print "hr"; next}
+    /设为|set to/                   {print "notice"; next}
+                                    {print "other"}' | paste -sd'|' -
+}
 
 # ---- 隔离环境 ----
 T=$(mktemp -d "${TMPDIR:-/tmp}/vft.XXXXXX") || exit 2
@@ -418,6 +430,12 @@ t_tty(){
   if ! command -v fzf >/dev/null 2>&1; then
     echo "  ${D}(跳过：本机没有 fzf)${Z}"; return
   fi
+  # 没有控制终端时（CI / 沙箱 / 从非交互会话里跑），script 造出来的 pty 没人应答
+  # fzf 的光标位置查询（CSI 6n），fzf 会一直等下去，整个测试就挂死在这里。
+  # 帧排版那条路径不依赖外层终端，由 t_frame 的 pty 用例覆盖，所以这里直接跳过。
+  if ! [ -t 1 ] && ! [ -t 0 ]; then
+    echo "  ${D}(跳过：当前会话没有控制终端，fzf 拿不到光标位置)${Z}"; return
+  fi
 
   local d="$T/tty1"; mkdir -p "$d"
   conf "$d" 1 REINDEX move
@@ -462,7 +480,7 @@ t_render(){
   reset_conf
   echo "${Y}── render ──${Z}"
   local o
-  eq "--version 带产品名" "Video Repair Utility  v1.5" "$("$TOOL" --version)"
+  eq "--version 带产品名" "Video Repair Utility  v1.6" "$("$TOOL" --version)"
 
   conf "$T/fix" 0 REINDEX move
   o=$(run '8')
@@ -577,16 +595,128 @@ t_i18n(){
 }
 
 # ============================================================
+# 帧排版：回执不许和分隔线粘在一起，主菜单帧的分隔线数量必须和 1.4 一致（1 条）。
+# 上一轮的教训：只在管道里比对「回执出现几次」，漏掉了「帧长什么样」——
+# 回执挪进帧里以后正好压在一条 58 宽的「─」底下，真机上一眼就是「上面有杠」。
+t_frame(){
+  reset_conf
+  echo "${Y}── frame（主菜单帧排版：分隔线 / 回执位置）──${Z}"
+
+  # 连切两次语言再回主菜单：这条路径一共画 5 帧（主菜单 / 设置 / 设置 / 设置 / 主菜单），
+  # 每帧 1 条分隔线；曾经就是这 5 条 58 宽的横线被当成「多出来的杠」。
+  printf "DIR=''\nDEPTH=1\nSTATUSES='REINDEX,EXT'\nAFTER=keep\nACTION=rename\nLANG_UI=zh\n" > "$VF_CONF"
+  local op; op=$(printf '6\n8\n2\n8\n1\n9\n8\n' | env -u LANG_UI "$TOOL" 2>&1)
+  local fr; fr=$(frame_last "$op")
+
+  eq "连切两次语言：回执只出现一次"          "1" "$(cnt "$op" '界面语言已设为')"
+  eq "主菜单帧分隔线 = 1 条（和 1.4 一致）"   "1" "$(hr_cnt "$fr")"
+  eq "帧序：品牌行 → 回执 → 分隔线"          "brand|notice|hr" "$(frame_roles "$fr")"
+  has "回执本身不带横线"                     "$fr" "  界面语言已设为：中文"
+  # 整段的分隔线总数 = 帧数，多画一条就会被这条抓住
+  eq "整段分隔线总数 = 帧数（5）"            "5" "$(hr_cnt "$op")"
+
+  # 英文界面同样只要 1 条，且回执同样是普通一行（中文进去、切成 English，回执用新语言）
+  printf "DIR=''\nDEPTH=1\nSTATUSES='REINDEX,EXT'\nAFTER=keep\nACTION=rename\nLANG_UI=zh\n" > "$VF_CONF"
+  local oe; oe=$(printf '6\n8\n2\n9\n8\n' | env -u LANG_UI "$TOOL" 2>&1)
+  local fe; fe=$(frame_last "$oe")
+  eq "英文界面主菜单帧分隔线 = 1 条"          "1" "$(hr_cnt "$fe")"
+  eq "英文界面帧序：品牌行 → 回执 → 分隔线"   "brand|notice|hr" "$(frame_roles "$fe")"
+  has "英文回执是普通文本行"                 "$fe" "UI language set to: English"
+  hasnt "英文界面无未翻译标记"               "$oe" "⟦"
+
+  # ---- 伪终端：清屏重绘那条真路（管道里 ui_clear 是空操作，测不到）----
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "  ${D}(跳过 pty 用例：本机没有 python3)${Z}"; return
+  fi
+  mkdir -p "$T/bin"
+  # 桩 fzf：和真 fzf 的契约一样（从 stdin 的候选里挑一行打到 stdout），
+  # 但选择由队列决定，不依赖按键/光标查询，所以在没有终端的机器上也能跑。
+  cat > "$T/bin/fzf" <<'FAKEFZF'
+#!/bin/bash
+Q="${VF_PICKQUEUE:?}"
+v=$(head -n1 "$Q" 2>/dev/null)
+[ -n "$v" ] && { tail -n +2 "$Q" > "$Q.t" && mv "$Q.t" "$Q"; } || exit 130
+sel=$(grep -F -m1 -- "$v")
+[ -z "$sel" ] && exit 130
+printf '%s\n' "$sel"
+FAKEFZF
+  chmod +x "$T/bin/fzf"
+
+  cat > "$T/ptytest.py" <<'PTYPY'
+import os, pty, re, select, sys
+tool, conf, cache, stub = sys.argv[1:5]
+queue = conf + ".picks"
+open(queue, "w").write("\n".join(["设置", "界面语言", "English", "Back"]) + "\n")
+env = dict(os.environ)
+env.update({"TERM": "xterm-256color", "VF_CONF": conf, "VF_CACHE": cache,
+            "COLUMNS": "80", "LINES": "40", "VF_PICKQUEUE": queue,
+            "PATH": stub + ":" + env.get("PATH", "/usr/bin:/bin")})
+env.pop("LANG_UI", None)
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvpe(tool, [tool], env)
+buf = b""
+while True:
+    r, _, _ = select.select([fd], [], [], 20)
+    if not r:
+        break
+    try:
+        d = os.read(fd, 65536)
+    except OSError:
+        break
+    if not d:
+        break
+    buf += d
+os.waitpid(pid, 0)
+txt = buf.decode("utf-8", "replace")
+clear = "\x1b[H\x1b[2J"
+i = txt.rfind(clear)
+frame = txt[i + len(clear):] if i >= 0 else txt
+plain = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", frame)
+lines = [l.rstrip("\r").rstrip() for l in plain.split("\n")]
+lines = [l for l in lines if l.strip()]
+roles = []
+for l in lines[:3]:
+    roles.append("brand" if "SOLARUMA TOOLS · VIDEO REPAIR" in l else
+                 "hr" if l and set(l) == {"─"} else
+                 "notice" if "UI language set to" in l else "other")
+print("notice=%d" % txt.count("UI language set to"))
+print("frame_hr=%d" % sum(1 for l in lines if l and set(l) == {"─"}))
+print("order=%s" % "|".join(roles))
+print("clears=%d" % txt.count(clear))
+print("placeholder=%d" % (txt.count("⟦") + txt.count("⟧")))
+print("head=%s" % " / ".join(lines[:3]))
+PTYPY
+
+  # 前面的用例会把 config 改写（save_conf 会落盘），这里显式重置成中文起点：
+  # 菜单项文案跟着当前语言走，桩 fzf 的选项队列必须和它同一套语言
+  printf "DIR=''\nDEPTH=1\nSTATUSES='REINDEX,EXT'\nAFTER=keep\nACTION=rename\nLANG_UI=zh\n" > "$VF_CONF"
+  local po; po=$(python3 "$T/ptytest.py" "$TOOL" "$VF_CONF" "$VF_CACHE" "$T/bin" 2>&1)
+  local rc=$?
+  g(){ printf '%s\n' "$po" | sed -n "s/^$1=//p" | head -1; }
+  if [ "$rc" -ne 0 ]; then
+    ng "pty 用例能跑完" "正常退出" "$(printf '%s' "$po" | tail -2)"
+    return
+  fi
+  eq "pty：回执只出现一次"              "1" "$(g notice)"
+  eq "pty：主菜单帧只有 1 条分隔线"      "1" "$(g frame_hr)"
+  eq "pty：帧序 品牌行→回执→分隔线"      "brand|notice|hr" "$(g order)"
+  eq "pty：走的是清屏重绘（真 TTY 路径）" "1" "$([ "$(g clears)" -gt 0 ] && echo 1 || echo 0)"
+  eq "pty：无 ⟦…⟧ 占位符"               "0" "$(g placeholder)"
+}
+
+# ============================================================
 echo "${D}生成 fixture...${Z}"; echo
 [ -x "$TOOL" ] || { echo "${R}找不到被测程序: $TOOL${Z}" >&2; exit 2; }
 
 if [ -z "$GROUPS_ARG" ]; then
-  t_scan; t_process; t_ui; t_safety; t_polish; t_i18n; t_tty; t_render
+  t_scan; t_process; t_ui; t_safety; t_polish; t_i18n; t_frame; t_tty; t_render
 else
   for g in $GROUPS_ARG; do
     case "$g" in
       scan) t_scan ;; process) t_process ;; ui) t_ui ;;
-      safety) t_safety ;; polish) t_polish ;; i18n) t_i18n ;; tty) t_tty ;; render) t_render ;;
+      safety) t_safety ;; polish) t_polish ;; i18n) t_i18n ;; frame) t_frame ;;
+      tty) t_tty ;; render) t_render ;;
       *) echo "${R}未知组: $g${Z}" >&2 ;;
     esac
   done

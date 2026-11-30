@@ -78,7 +78,7 @@ umask 077
 # ============================================================
 
 set -u
-VERSION="1.5"
+VERSION="1.6"
 TOOLS_BRAND="SOLARUMA TOOLS"       # 工具集标识（弱化显示）
 TOOL_TITLE="VIDEO REPAIR"          # 当前工具名（视觉主体）
 TOOL_PRODUCT="Video Repair Utility"
@@ -245,8 +245,14 @@ disk_free_kb() {
 # 用法：ui_pick "提示" "选项1" "选项2" ...
 # 结果：PICK_IDX（从 0 开始）；用户取消返回 1
 # 菜单重绘前清屏：只清可视区（滚上去还能看历史），非 TTY 不清，免得污染管道输出
+# 帧内要不要自己画分隔线的判据也在这里：真终端里 fzf 会在列表上方画一条满宽
+# 「─」，子菜单再画一条就是两条一模一样的杠（58 列终端下几乎分不出来）。
+ui_clears() {
+  [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]
+}
+
 ui_clear() {
-  if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then printf '\033[H\033[2J'; fi
+  ui_clears && printf '\033[H\033[2J'
   return 0
 }
 
@@ -2504,7 +2510,8 @@ rename_menu() {
   PLAN_EDITED=0
   while true; do
     ui_clear
-    hr
+    # 真终端里 fzf 会在列表上方画一条满宽「─」；这一条只在不清屏（管道/日志）时当边界
+    ui_clears || hr
     # 当前规则放右列，不再单独占一行
     _cur="$(rename_label)"
     case "$RENAME_MODE" in
@@ -2706,7 +2713,8 @@ path_menu() {
   local c v w
   while true; do
     ui_clear
-    hr
+    # 真终端里 fzf 会在列表上方画一条满宽「─」；这一条只在不清屏（管道/日志）时当边界
+    ui_clears || hr
     _mi=()
     while IFS= read -r _l || [ -n "$_l" ]; do [ -n "$_l" ] && _mi+=("$_l"); done <<EOF
 $(printf '%s\t%s\n' \
@@ -2753,7 +2761,8 @@ EOF
 settings_menu() {
   while true; do
     ui_clear
-    hr
+    # 真终端里 fzf 会在列表上方画一条满宽「─」；这一条只在不清屏（管道/日志）时当边界
+    ui_clears || hr
     _mi=()
     local _lc
     _lc=$(lang_short)
@@ -3203,7 +3212,8 @@ more_menu() {
   local c
   while true; do
     ui_clear
-    hr
+    # 真终端里 fzf 会在列表上方画一条满宽「─」；这一条只在不清屏（管道/日志）时当边界
+    ui_clears || hr
     ui_pick "$(ui_t more_title)" \
       "$(ui_t more_retry)" \
       "$(ui_t more_undo)" \
@@ -3321,9 +3331,11 @@ while true; do
   else
     brand_line
   fi
-  hr
-  # 一次性回执（语言设置等）挂在帧里：这一帧打一次就清空，不跨帧累积
+  # 一次性回执（语言设置等）：作为普通一行排在品牌行下面、分隔线上面。
+  # 必须排在 hr 之前——排在 hr 之后，回执正压在一条横线底下（58 列终端里
+  # 还和 fzf 自己画的那条几乎一样宽），看起来就是「回执上面多了几道杠」。
   ui_notice_flush
+  hr
   # 状态不再各占一行——直接排在对应菜单项右边，一眼对应上「这一项现在是什么」
   _H_txt=""; _H_stale=0
   if [ -s "$REPORT" ]; then
