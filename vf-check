@@ -59,7 +59,16 @@ else
   bad "这些行 \$变量 后面直接跟中文（会被并进变量名）：第 $adj 行"
 fi
 
-# ── 4. 测试 ────────────────────────────────────────────────
+# ── 4. i18n 自检：每个 key 两种语言都要有值、无制表符、无换行 ──
+if out=$(./vf --selftest 2>&1); then
+  printf '  ✓ i18n 自检通过（%s）\n' "$(printf '%s' "$out" | grep -o '[0-9]* 个 key' | head -1)"
+else
+  printf '  ✗ i18n 自检失败\n'
+  printf '%s\n' "$out" | grep '\[x\]' | head -10 | sed 's/^/     /'
+  fail=$((fail+1))
+fi
+
+# ── 5. 测试 ────────────────────────────────────────────────
 step "4/4  测试（vf-test）"
 if [ ! -x ./vf-test ]; then
   bad "vf-test 不存在或不可执行"
