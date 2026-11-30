@@ -78,7 +78,7 @@ umask 077
 # ============================================================
 
 set -u
-VERSION="1.3"
+VERSION="1.4"
 TOOLS_BRAND="SOLARUMA TOOLS"       # 工具集标识（弱化显示）
 TOOL_TITLE="VIDEO REPAIR"          # 当前工具名（视觉主体）
 TOOL_PRODUCT="Video Repair Utility"
@@ -437,7 +437,7 @@ pause_() {
 # ============================================================
 VF_LANG="en"          # 运行时界面语言：zh|en（检测不到 locale 时用英文）
 VF_LANG_CLI=""        # 命令行 --lang，优先级最高，绝不回写配置
-I18N_KEYS="status_OK status_REINDEX status_EXT status_BADDECODE status_BROKEN hint_OK hint_REINDEX hint_EXT hint_BADDECODE hint_BROKEN action_remux action_rename after_keep after_delete after_move rename_keep rename_suggest rename_regex rename_template menu_title menu_dir menu_rescan menu_detail menu_process menu_rename menu_settings menu_more menu_quit col_action col_current state_none state_unscanned state_stale warn_after_delete short_remux short_smart short_delete short_move short_keep on off short_rename_keep short_regex short_template short_suggest sOK sREINDEX sEXT sBADDECODE sBROKEN sNONE bye depth_0 depth_1 depth_9 depth_n scan_aborted scan_dir scan_candidates scan_banner scan_skip_weird scan_progress scan_results scan_cat_row scan_empty scan_weird_warn scan_weird_hint scan_cat_hdr scan_more scan_report reason_noinit reason_nomoov reason_frag reason_badheader reason_decode30 reason_ext ui_back ui_back_main ui_cancel ui_cancelled ui_yes ui_no ui_done ui_empty_pick offer_no_files offer_count offer_title offer_scope offer_detail list_sep do_scan_first do_empty do_stale_warn do_stale_hint do_howto do_rescan_now do_continue do_folder do_scope_pick do_scope_auto do_method do_output do_disk do_log do_source do_move_to do_del_warn do_del_hint do_del_confirm do_confirm do_start do_after do_after_rename ep_out_fail ep_out_why ep_out_why1 ep_out_why2 ep_out_free ep_nothing ep_stale ep_stale_hint ep_all_stale ep_todo ep_outdir ep_avail ep_nospace ep_need ep_short ep_nospace_hint ep_tmp_fail ep_tmp_hint ep_banner ep_skip_done ep_skip_size ep_dupname ep_disk_low ep_disk_low_hint ep_nomoov ep_badcodec ep_exists ep_renamed ep_rename_fail ep_try_remux ep_remux_to ep_partial ep_ok ep_land_fail ep_verify_fail ep_no_output ep_reason ep_try_other ep_partial2 ep_ok2 ep_failed ep_summary ep_cnt_done ep_cnt_zero ep_ok_row ep_ok_row2 ep_fail_row ep_skip_row ep_coll_row ep_other_row ep_time_row ep_time_row2 ep_out_row ep_src_row ep_pause ep_log ep_failed_hdr scope_cur scope_only scope_pick scope_title detail_scan_first detail_row detail_opt detail_empty detail_title detail_hdr detail_more set_statuses set_action set_after set_depth set_paths set_decode set_faststart set_back set_col_item set_title ui_back_arrow st_cur st_title st_keep st_chosen st_keep2 act_opt_rename act_opt_remux act_set aft_title aft_opt_keep aft_opt_move aft_opt_del aft_set_keep aft_set_move aft_del_confirm aft_set_del aft_keep dep_title dep_opt_0 dep_opt_1 dep_opt_9 dep_keep dep_set dec_title dec_opt_off dec_opt_on dec_set fs_title fs_opt_off fs_opt_on fs_set plan_empty plan_title plan_more plan_conflict plan_dup rename_skip_dup rename_fail rename_done rename_log flow_cnt_edited flow_cnt flow_confirm flow_run flow_edit flow_cancel edit_need_plan edit_need_tty edit_no_editor edit_hint1 edit_hint2 edit_hint3 edit_dup_name edit_bad_row edit_all_empty edit_updated ui_search ui_keys ui_choose ui_press_any ui_press_enter draw_done draw_done_bar draw_prog sig_interrupted tmp_fail ah_src_deleted ah_del_fail ah_qdir_fail ah_moved ah_move_fail undo_empty undo_start undo_restored undo_done paths_notscanned paths_nodir paths_out paths_proclog paths_report paths_renamelog paths_conf paths_cache pf_none pf_title pf_chosen pf_more rt_empty rt_title rt_run more_title more_retry more_undo more_paths more_cleanup more_undo_title more_undo_run cl_scan cl_plan cl_recent cl_tmps cl_logs cl_tmps_out cl_conf cl_nothing cl_title cl_wipe cl_d_scan cl_d_plan cl_d_recent cl_d_tmps cl_d_logs cl_d_tmps_out cl_d_conf cl_confirm cl_delete cl_done ui_multi_hint ui_enter_back ui_enter_back2 rm_pick_dir_first rm_cur_suggest rm_cur_regex rm_cur_template rm_analyze rm_regex rm_template rm_preview rm_exec rm_undo rm_edit rm_keep rm_col_rule rm_title rm_analyzing rm_no_garbage rm_suggest_hdr rm_pat_row rm_pat_title rm_pat_none rm_pat_chosen rm_need_rename rm_regex_hint rm_regex_example rm_regex_need rm_tpl_hint rm_tpl_example rm_tpl_need rm_rule_first rm_cnt_edited rm_cnt rm_is_keep rm_set_keep pd_last pd_current pd_recent pd_manual pd_title pd_prompt pd_empty pd_inject pd_notdir pd_selected pm_default pm_out pm_log pm_rep pm_full pm_title pm_out_opt1 pm_out_opt2 pm_out_opt3 pm_set_default pm_path_prompt pm_log_hint pm_log_prompt pm_rep_hint pm_rep_prompt uc_keys uc_empty uc_choose ed_no_editor2 rt_log_title bad_arg see_help dep_missing dep_roles dep_ffmpeg dep_python dep_install dep_python_note dep_rerun last_dir_gone last_dir_hint main_dir_changed main_scan_now main_back_menu main_rescan_warn main_invalid tpl_cur set_lang lang_title lang_opt_zh lang_opt_en lang_opt_sys lang_set"
+I18N_KEYS="status_OK status_REINDEX status_EXT status_BADDECODE status_BROKEN hint_OK hint_REINDEX hint_EXT hint_BADDECODE hint_BROKEN action_remux action_rename after_keep after_delete after_move rename_keep rename_suggest rename_regex rename_template menu_title menu_dir menu_rescan menu_detail menu_process menu_rename menu_settings menu_more menu_quit col_action col_current state_none state_unscanned state_stale warn_after_delete short_remux short_smart short_delete short_move short_keep on off short_rename_keep short_regex short_template short_suggest sOK sREINDEX sEXT sBADDECODE sBROKEN sNONE bye depth_0 depth_1 depth_9 depth_n scan_aborted scan_dir scan_candidates scan_banner scan_skip_weird scan_progress scan_results scan_cat_row scan_empty scan_weird_warn scan_weird_hint scan_cat_hdr scan_more scan_report reason_noinit reason_nomoov reason_frag reason_badheader reason_decode30 reason_ext ui_back ui_back_main ui_cancel ui_cancelled ui_yes ui_no ui_done ui_empty_pick offer_no_files offer_count offer_title offer_scope offer_detail list_sep do_scan_first do_empty do_stale_warn do_stale_hint do_howto do_rescan_now do_continue do_folder do_scope_pick do_scope_auto do_method do_output do_disk do_log do_source do_move_to do_del_warn do_del_hint do_del_confirm do_confirm do_start do_after do_after_rename ep_out_fail ep_out_why ep_out_why1 ep_out_why2 ep_out_free ep_nothing ep_stale ep_stale_hint ep_all_stale ep_todo ep_outdir ep_avail ep_nospace ep_need ep_short ep_nospace_hint ep_tmp_fail ep_tmp_hint ep_banner ep_skip_done ep_skip_size ep_dupname ep_disk_low ep_disk_low_hint ep_nomoov ep_badcodec ep_exists ep_renamed ep_rename_fail ep_try_remux ep_remux_to ep_partial ep_ok ep_land_fail ep_verify_fail ep_no_output ep_reason ep_try_other ep_partial2 ep_ok2 ep_failed ep_summary ep_cnt_done ep_cnt_zero ep_ok_row ep_ok_row2 ep_fail_row ep_skip_row ep_coll_row ep_other_row ep_time_row ep_time_row2 ep_out_row ep_src_row ep_pause ep_log ep_failed_hdr scope_cur scope_only scope_pick scope_title detail_scan_first detail_row detail_opt detail_empty detail_title detail_hdr detail_more set_statuses set_action set_after set_depth set_paths set_decode set_faststart set_back set_col_item set_title ui_back_arrow st_cur st_title st_keep st_chosen st_keep2 act_opt_rename act_opt_remux act_set aft_title aft_opt_keep aft_opt_move aft_opt_del aft_set_keep aft_set_move aft_del_confirm aft_set_del aft_keep dep_title dep_opt_0 dep_opt_1 dep_opt_9 dep_keep dep_set dec_title dec_opt_off dec_opt_on dec_set fs_title fs_opt_off fs_opt_on fs_set plan_empty plan_title plan_more plan_conflict plan_dup rename_skip_dup rename_fail rename_done rename_log flow_cnt_edited flow_cnt flow_confirm flow_run flow_edit flow_cancel edit_need_plan edit_need_tty edit_no_editor edit_hint1 edit_hint2 edit_hint3 edit_dup_name edit_bad_row edit_all_empty edit_updated ui_search ui_keys ui_choose ui_press_any ui_press_enter draw_done draw_done_bar draw_prog sig_interrupted tmp_fail ah_src_deleted ah_del_fail ah_qdir_fail ah_moved ah_move_fail undo_empty undo_start undo_restored undo_done paths_notscanned paths_nodir paths_out paths_proclog paths_report paths_renamelog paths_conf paths_cache pf_none pf_title pf_chosen pf_more rt_empty rt_title rt_run more_title more_retry more_undo more_paths more_cleanup more_undo_title more_undo_run cl_scan cl_plan cl_recent cl_tmps cl_logs cl_tmps_out cl_conf cl_nothing cl_title cl_wipe cl_d_scan cl_d_plan cl_d_recent cl_d_tmps cl_d_logs cl_d_tmps_out cl_d_conf cl_confirm cl_delete cl_done ui_multi_hint ui_enter_back ui_enter_back2 rm_pick_dir_first rm_cur_suggest rm_cur_regex rm_cur_template rm_analyze rm_regex rm_template rm_preview rm_exec rm_undo rm_edit rm_keep rm_col_rule rm_title rm_analyzing rm_no_garbage rm_suggest_hdr rm_pat_row rm_pat_title rm_pat_none rm_pat_chosen rm_need_rename rm_regex_hint rm_regex_example rm_regex_need rm_tpl_hint rm_tpl_example rm_tpl_need rm_rule_first rm_cnt_edited rm_cnt rm_is_keep rm_set_keep pd_last pd_current pd_recent pd_manual pd_title pd_prompt pd_empty pd_inject pd_notdir pd_selected pm_default pm_out pm_log pm_rep pm_full pm_title pm_out_opt1 pm_out_opt2 pm_out_opt3 pm_set_default pm_path_prompt pm_log_hint pm_log_prompt pm_rep_hint pm_rep_prompt uc_keys uc_empty uc_choose ed_no_editor2 rt_log_title bad_arg see_help dep_missing dep_roles dep_ffmpeg dep_python dep_install dep_python_note dep_rerun last_dir_gone last_dir_hint main_dir_changed main_scan_now main_back_menu main_rescan_warn main_invalid tpl_cur set_lang lang_title lang_opt_zh lang_opt_en lang_opt_sys lang_set lang_set_saved lang_env_note lang_title_env lang_col_env"
 
 # shellcheck disable=SC2034
 # 上面一行关掉「未使用变量」：整张表由 ui_t "$key" 动态引用，静态分析看不到
@@ -651,6 +651,11 @@ i18n_zh() {
   M_lang_opt_en='English'
   M_lang_opt_sys='跟随系统'
   M_lang_set='  界面语言已设为：%s'
+  # 环境变量 LANG_UI 压过配置时：回执只能承诺「已保存」，实际生效的另起一行说明
+  M_lang_set_saved='  已保存：%s'
+  M_lang_env_note='  注意：环境变量 LANG_UI=%s 优先，本次界面仍为 %s'
+  M_lang_title_env='界面语言（环境变量 LANG_UI=%s 优先，实际用 %s）'
+  M_lang_col_env='%s ⚠ 环境变量优先'
   M_ui_back_arrow='← 返回'
   # 状态多选
   M_st_cur='  当前是：%s'
@@ -1089,6 +1094,11 @@ i18n_en() {
   M_lang_opt_en='English'
   M_lang_opt_sys='Follow system'
   M_lang_set='  UI language set to: %s'
+  # env LANG_UI overrides the saved value: the receipt can only promise "saved"
+  M_lang_set_saved='  Saved: %s'
+  M_lang_env_note='  Note: env LANG_UI=%s takes precedence — UI stays %s for this run'
+  M_lang_title_env='Interface language (env LANG_UI=%s wins, using %s)'
+  M_lang_col_env='%s ⚠ env overrides'
   M_ui_back_arrow='← Back'
   # Status multi-select
   M_st_cur='  Currently: %s'
@@ -1500,6 +1510,24 @@ onoff() { if [ "${1:-0}" = "1" ]; then ui_t on; else ui_t off; fi; }
 # 界面语言的当前值：空 = 跟随系统。绝对不能用 $VF_LANG——那是解析后的结果，
 # 永远只会是 zh/en，「跟随系统」这个状态就再也看不见了。
 lang_short() { printf '%s' "${LANG_UI:-$(ui_t lang_opt_sys)}"; }
+# zh|en → 给人看的名字（中文 / English），空 = 跟随系统
+lang_label() {
+  case "${1:-}" in
+    zh) ui_t lang_opt_zh ;;
+    en) ui_t lang_opt_en ;;
+    *)  ui_t lang_opt_sys ;;
+  esac
+}
+# 环境变量 LANG_UI 是否正压过配置：非空、认得出来，且归一化后跟配置里存的不一样。
+# 回执和菜单靠它决定要不要说实话——否则界面被环境变量锁在中文，
+# 回执却写「已设为 English」，用户只会以为设置没生效。
+lang_env_conflict() {
+  [ -n "${LANG_UI_ENV:-}" ] || return 1
+  local e
+  e=$(norm_lang "$LANG_UI_ENV")
+  [ -n "$e" ] || return 1
+  [ "$e" != "$(norm_lang "${LANG_UI:-}")" ]
+}
 # 状态集合压缩成右列放得下的短词
 # 单状态短名：进度行/窄位置用，不超过 3 个汉字
 status_short() {
@@ -2716,6 +2744,9 @@ settings_menu() {
     ui_clear
     hr
     _mi=()
+    local _lc
+    _lc=$(lang_short)
+    lang_env_conflict && _lc=$(printf "$(ui_t lang_col_env)" "$_lc")
     while IFS= read -r _l || [ -n "$_l" ]; do [ -n "$_l" ] && _mi+=("$_l"); done <<EOF
 $(printf '%s\t%s\n' \
   "$(ui_t set_statuses)" "$(statuses_short)" \
@@ -2725,7 +2756,7 @@ $(printf '%s\t%s\n' \
   "$(ui_t set_paths)" "" \
   "$(ui_t set_decode)" "$(onoff "$CHECK_DECODE")" \
   "$(ui_t set_faststart)" "$(onoff "$FASTSTART")" \
-  "$(ui_t set_lang)" "$(lang_short)" \
+  "$(ui_t set_lang)" "$_lc" \
   "$(ui_t set_back)" "" | two_col)
 EOF
     UI_COLHEAD="$(printf '%s\t%s' "$(ui_t set_col_item)" "$(ui_t col_current)" | two_col)"
@@ -2811,7 +2842,10 @@ EOF
            *) continue ;;
          esac
          save_conf; printf "$(ui_t fs_set)\n" "$(onoff "$FASTSTART")" ;;
-      8) ui_pick "$(ui_t lang_title)" \
+      8) local _lt
+         _lt=$(ui_t lang_title)
+         lang_env_conflict && _lt=$(printf "$(ui_t lang_title_env)" "$LANG_UI_ENV" "$(lang_label "$VF_LANG")")
+         ui_pick "$_lt" \
            "$(ui_t lang_opt_zh)" \
            "$(ui_t lang_opt_en)" \
            "$(ui_t lang_opt_sys)" \
@@ -2826,13 +2860,14 @@ EOF
          save_conf
          # 立刻重算并重载文案：两个菜单每轮都调 ui_t，下一屏就是新语言
          resolve_lang; i18n_load
-         local lb
-         case "$LANG_UI" in
-           zh) lb="$(ui_t lang_opt_zh)" ;;
-           en) lb="$(ui_t lang_opt_en)" ;;
-           *)  lb="$(ui_t lang_opt_sys)" ;;
-         esac
-         printf "$(ui_t lang_set)\n" "$lb" ;;
+         # 环境变量压着时只能说「已保存」：用户看到的界面不会跟着变，
+         # 写「已设为 English」就是在撒谎
+         if lang_env_conflict; then
+           printf "$(ui_t lang_set_saved)\n" "$(lang_label "$LANG_UI")"
+           printf "$(ui_t lang_env_note)\n" "$LANG_UI_ENV" "$(lang_label "$VF_LANG")"
+         else
+           printf "$(ui_t lang_set)\n" "$(lang_label "$LANG_UI")"
+         fi ;;
       9) return ;;
     esac
   done
