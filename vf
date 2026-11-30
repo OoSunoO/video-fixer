@@ -778,6 +778,69 @@ i18n_zh() {
   M_ui_multi_hint='（可多选：空格或逗号分隔，如 1 3 5；直接回车＝返回）'
   M_ui_enter_back='（直接回车 = 返回上级）'
   M_ui_enter_back2='（直接回车 = 返回上级）: '
+  # rename_menu
+  M_rm_pick_dir_first='先选目录'
+  M_rm_cur_suggest='建议: %s'
+  M_rm_cur_regex='正则: %s'
+  M_rm_cur_template='模板: %s'
+  M_rm_analyze='分析原名给建议'
+  M_rm_regex='用正则表达式'
+  M_rm_template='用命名模板'
+  M_rm_preview='预览改名结果'
+  M_rm_exec='执行改名'
+  M_rm_undo='撤销上次改名'
+  M_rm_edit='在编辑器里微调'
+  M_rm_keep='保留原片名'
+  M_rm_col_rule='当前规则'
+  M_rm_title='批量重命名'
+  M_rm_analyzing='分析文件名中...'
+  M_rm_no_garbage='没找到重复出现的垃圾片段。'
+  M_rm_suggest_hdr=' 建议删除的片段'
+  M_rm_pat_row='%-40.40s 命中 %s 个'
+  M_rm_pat_title='选要删掉的片段'
+  M_rm_pat_none='没选到有效编号'
+  M_rm_pat_chosen='  要从原名里删掉这 %s 段：'
+  M_rm_need_rename='需要改名'
+  M_rm_regex_hint='输入 sed 正则（作用于不含扩展名的文件名）'
+  M_rm_regex_example='  写法: s/要删的片段$//    s/_无字.*//    s/[多个字符]//g'
+  M_rm_regex_need='匹配后需要改名'
+  M_rm_tpl_hint='占位符：{name} 原片名  {n} 001  {nn} 01  {date} 年份  {dir} 上级目录'
+  M_rm_tpl_example='例：{name}（只清理）  {n}_{name}  {date}_{n}'
+  M_rm_tpl_need='按模板需要改名'
+  M_rm_rule_first='先选 1/2/3 定规则'
+  M_rm_cnt_edited='需要改名 %s 个（已按你在编辑器里的修改）'
+  M_rm_cnt='需要改名 %s 个'
+  M_rm_is_keep='当前是不改名模式'
+  M_rm_set_keep='已设为不改名'
+  # pick_dir
+  M_pd_last='上次使用'
+  M_pd_current='当前目录'
+  M_pd_recent='最近'
+  M_pd_manual='手动输入 / 拖入路径'
+  M_pd_title='选择目录'
+  M_pd_prompt='把目录拖进来，或输入路径（Tab 可补全，空格不用自己转义）：'
+  M_pd_empty='输入为空'
+  M_pd_inject='路径里包含 $ 或反引号，已拒绝（防止命令执行）'
+  M_pd_notdir='不是有效目录: %s'
+  M_pd_selected='已选: %s'
+  # path_menu
+  M_pm_default='默认'
+  M_pm_out='输出目录'
+  M_pm_log='处理日志'
+  M_pm_rep='报告目录'
+  M_pm_full='查看完整路径'
+  M_pm_title='路径设置'
+  M_pm_out_opt1='默认：<源目录>/_reindexed — 跟源文件同一块盘'
+  M_pm_out_opt2='本机：~/Movies/video-fixed — 快，占内部盘'
+  M_pm_out_opt3='其他路径 — 可把文件夹拖进来'
+  M_pm_keep='不改，返回'
+  M_pm_set_default='  已设为默认位置'
+  M_pm_set_to='  已设为 %s'
+  M_pm_path_prompt='  路径（Tab 可补全，也可拖进来）> '
+  M_pm_log_hint=' 例: ~/Desktop/处理日志.log（目录不存在会自动建）'
+  M_pm_log_prompt='  日志完整路径（Tab 补全）[回车不改，- 恢复默认]: '
+  M_pm_rep_hint=' 扫描报告和改名日志都放这个目录'
+  M_pm_rep_prompt='  目录（Tab 补全）[回车不改，- 恢复默认]: '
 }
 
 # shellcheck disable=SC2034
@@ -1124,6 +1187,69 @@ i18n_en() {
   M_ui_multi_hint=' (multi-select: space or comma separated, e.g. 1 3 5; Enter alone = back)'
   M_ui_enter_back='(Enter alone = back)'
   M_ui_enter_back2='(Enter alone = back): '
+  # rename_menu
+  M_rm_pick_dir_first='Pick a folder first'
+  M_rm_cur_suggest='Suggested: %s'
+  M_rm_cur_regex='Regex: %s'
+  M_rm_cur_template='Template: %s'
+  M_rm_analyze='Analyze names and suggest'
+  M_rm_regex='Use a regex'
+  M_rm_template='Use a naming template'
+  M_rm_preview='Preview rename result'
+  M_rm_exec='Run rename'
+  M_rm_undo='Undo last rename'
+  M_rm_edit='Fine-tune in editor'
+  M_rm_keep='Keep original names'
+  M_rm_col_rule='Current rule'
+  M_rm_title='Batch rename'
+  M_rm_analyzing='Analyzing filenames...'
+  M_rm_no_garbage='No repeated junk fragments found.'
+  M_rm_suggest_hdr=' Suggest removing'
+  M_rm_pat_row='%-40.40s hits %s'
+  M_rm_pat_title='Pick fragments to remove'
+  M_rm_pat_none='No valid number selected'
+  M_rm_pat_chosen='  Removing %s fragments from the names:'
+  M_rm_need_rename='to rename'
+  M_rm_regex_hint='Enter a sed regex (applies to the name without extension)'
+  M_rm_regex_example='  e.g. s/junk$//    s/_no_.*//    s/[abc]//g'
+  M_rm_regex_need='matched, to rename'
+  M_rm_tpl_hint='Placeholders: {name} original  {n} 001  {nn} 01  {date} year  {dir} parent folder'
+  M_rm_tpl_example='e.g. {name} (clean only)  {n}_{name}  {date}_{n}'
+  M_rm_tpl_need='from template, to rename'
+  M_rm_rule_first='Pick a rule first (1 / 2 / 3)'
+  M_rm_cnt_edited='%s files to rename (using your edits)'
+  M_rm_cnt='%s files to rename'
+  M_rm_is_keep='Currently in keep-original mode'
+  M_rm_set_keep='Set to keep original names'
+  # pick_dir
+  M_pd_last='Last used'
+  M_pd_current='Current folder'
+  M_pd_recent='Recent'
+  M_pd_manual='Type or drag a path'
+  M_pd_title='Pick a folder'
+  M_pd_prompt='Drag a folder in, or type a path (Tab completes; no need to escape spaces):'
+  M_pd_empty='Empty input'
+  M_pd_inject='Path contains $ or a backtick, refused (command injection guard)'
+  M_pd_notdir='Not a valid folder: %s'
+  M_pd_selected='Selected: %s'
+  # path_menu
+  M_pm_default='default'
+  M_pm_out='Output folder'
+  M_pm_log='Processing log'
+  M_pm_rep='Report folder'
+  M_pm_full='Show full paths'
+  M_pm_title='Paths'
+  M_pm_out_opt1='Default: <source>/_reindexed -- same disk as the sources'
+  M_pm_out_opt2='Local: ~/Movies/video-fixed -- fast, uses internal disk'
+  M_pm_out_opt3='Other path -- you can drag a folder in'
+  M_pm_keep='Leave unchanged'
+  M_pm_set_default='  Set to default location'
+  M_pm_set_to='  Set to %s'
+  M_pm_path_prompt='  Path (Tab completes, or drag a folder) > '
+  M_pm_log_hint=' e.g. ~/Desktop/process.log (the folder is created if missing)'
+  M_pm_log_prompt='  Full log path (Tab completes) [Enter = keep, - = reset]: '
+  M_pm_rep_hint=' Scan reports and rename logs both go here'
+  M_pm_rep_prompt='  Folder (Tab completes) [Enter = keep, - = reset]: '
 }
 
 i18n_load() {
@@ -2241,7 +2367,7 @@ undo_rename() {
 }
 
 rename_menu() {
-  [ -n "$DIR" ] || { echo "先选目录"; return; }
+  [ -n "$DIR" ] || { echo "$(ui_t rm_pick_dir_first)"; return; }
   # 编辑器手改过计划后，别再让 build_plan 按规则重算一遍把它冲掉
   PLAN_EDITED=0
   while true; do
@@ -2250,90 +2376,90 @@ rename_menu() {
     # 当前规则放右列，不再单独占一行
     _cur="$(rename_label)"
     case "$RENAME_MODE" in
-      suggest)  [ -n "$SUGGEST_PATTERNS" ] && _cur="建议: $SUGGEST_PATTERNS" ;;
-      regex)    [ -n "$REGEX_EXPR" ] && _cur="正则: $REGEX_EXPR" ;;
-      template) _cur="模板: $TEMPLATE" ;;
+      suggest)  [ -n "$SUGGEST_PATTERNS" ] && _cur="$(printf "$(ui_t rm_cur_suggest)" "$SUGGEST_PATTERNS")" ;;
+      regex)    [ -n "$REGEX_EXPR" ] && _cur="$(printf "$(ui_t rm_cur_regex)" "$REGEX_EXPR")" ;;
+      template) _cur="$(printf "$(ui_t rm_cur_template)" "$TEMPLATE")" ;;
     esac
     _mi=()
     while IFS= read -r _l || [ -n "$_l" ]; do [ -n "$_l" ] && _mi+=("$_l"); done <<EOF
 $(printf '%s\t%s\n' \
-  "分析原名给建议" "" \
-  "用正则表达式" "" \
-  "用命名模板" "" \
-  "预览改名结果" "" \
-  "执行改名" "$_cur" \
-  "撤销上次改名" "" \
-  "在编辑器里微调" "" \
-  "保留原片名" "" \
+  "$(ui_t rm_analyze)" "" \
+  "$(ui_t rm_regex)" "" \
+  "$(ui_t rm_template)" "" \
+  "$(ui_t rm_preview)" "" \
+  "$(ui_t rm_exec)" "$_cur" \
+  "$(ui_t rm_undo)" "" \
+  "$(ui_t rm_edit)" "" \
+  "$(ui_t rm_keep)" "" \
   "$(ui_t set_back)" "" | two_col)
 EOF
-    UI_COLHEAD="$(printf '%s\t%s' '项' '当前规则' | two_col)"
-    ui_pick "批量重命名" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
+    UI_COLHEAD="$(printf '%s\t%s' "$(ui_t set_col_item)" "$(ui_t rm_col_rule)" | two_col)"
+    ui_pick "$(ui_t rm_title)" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
     UI_COLHEAD=""
     c=$((PICK_IDX+1))
     case "$c" in
       1)
-        echo; echo "分析文件名中..."
+        echo; echo "$(ui_t rm_analyzing)"
         local sug; sug=$(suggest_patterns)
-        if [ "$sug" = "NONE" ]; then echo "没找到重复出现的垃圾片段。"; pause_; continue; fi
-        echo; hr; echo " 建议删除的片段"; hr
+        if [ "$sug" = "NONE" ]; then echo "$(ui_t rm_no_garbage)"; pause_; continue; fi
+        echo; hr; echo "$(ui_t rm_suggest_hdr)"; hr
         local -a pat_items pat_vals
         pat_items=(); pat_vals=()
         while IFS=$'\t' read -r i cnt pat; do
           [ -n "$pat" ] || continue
-          pat_items+=("$(printf '%-40.40s 命中 %s 个' "$pat" "$cnt")")
+          pat_items+=("$(printf "$(ui_t rm_pat_row)" "$pat" "$cnt")")
           pat_vals+=("$pat")
         done <<EOF
 $sug
 EOF
-        ui_check "选要删掉的片段" "${pat_items[@]}" || continue
+        ui_check "$(ui_t rm_pat_title)" "${pat_items[@]}" || continue
         local pats="" k
         for k in "${CHECK_IDX[@]}"; do
           pats="${pats:+$pats|}|${pat_vals[$k]}"
         done
         pats="${pats#|}"
-        [ -z "$pats" ] && { echo "没选到有效编号"; pause_; continue; }
+        [ -z "$pats" ] && { echo "$(ui_t rm_pat_none)"; pause_; continue; }
         SUGGEST_PATTERNS="$pats"; RENAME_MODE="suggest"; save_conf; PLAN_EDITED=0
-        echo "  要从原名里删掉这 ${#CHECK_IDX[@]} 段："
+        printf "$(ui_t rm_pat_chosen)\n" "${#CHECK_IDX[@]}"
         for k in "${CHECK_IDX[@]}"; do
           echo "    · $(printf '%s' "${pat_vals[$k]}" | cut -c1-40)"
         done
-        rename_flow suggest "需要改名"
+        rename_flow suggest "$(ui_t rm_need_rename)"
         pause_ ;;
       2)
-        echo; echo "输入 sed 正则（作用于不含扩展名的文件名）"
-        echo "  写法: s/要删的片段$//    s/_无字.*//    s/[多个字符]//g"
+        echo; echo "$(ui_t rm_regex_hint)"
+        echo "$(ui_t rm_regex_example)"
         read -r -p "> $(ui_t ui_enter_back)" expr || true
         [ -z "$expr" ] && continue
         REGEX_EXPR="$expr"; RENAME_MODE="regex"; save_conf; PLAN_EDITED=0
-        rename_flow regex "匹配后需要改名"
+        rename_flow regex "$(ui_t rm_regex_need)"
         pause_ ;;
       3)
-        echo; echo "占位符：{name} 原片名  {n} 001  {nn} 01  {date} 年份  {dir} 上级目录"
-        echo "例：{name}（只清理）  {n}_{name}  {date}_{n}"
+        echo; echo "$(ui_t rm_tpl_hint)"
+        echo "$(ui_t rm_tpl_example)"
         read -r -p "$(printf "模板 [当前 %s]" "${TEMPLATE}")$(ui_t ui_enter_back2)" t || true
         [ -z "$t" ] && continue
         TEMPLATE="$t"
         RENAME_MODE="template"; save_conf; PLAN_EDITED=0
-        rename_flow template "按模板需要改名"
+        rename_flow template "$(ui_t rm_tpl_need)"
         pause_ ;;
       4)
-        [ "$RENAME_MODE" = "keep" ] && { echo "先选 1/2/3 定规则"; pause_; continue; }
+        [ "$RENAME_MODE" = "keep" ] && { echo "$(ui_t rm_rule_first)"; pause_; continue; }
         local cnt
         if [ "$PLAN_EDITED" = "1" ] && [ -s "$(plan_path)" ]; then
-          cnt=$(wc -l < "$(plan_path)" | tr -d ' '); echo "需要改名 ${cnt} 个（已按你在编辑器里的修改）"
+          cnt=$(wc -l < "$(plan_path)" | tr -d ' '); printf "$(ui_t rm_cnt_edited)\n" "$cnt"
         else
-          cnt=$(build_plan "$RENAME_MODE"); echo "需要改名 ${cnt} 个"
+          cnt=$(build_plan "$RENAME_MODE"); printf "$(ui_t rm_cnt)\n" "$cnt"
         fi
         show_plan; pause_ ;;
       5)
-        [ "$RENAME_MODE" = "keep" ] && { echo "当前是不改名模式"; pause_; continue; }
-        rename_flow "$RENAME_MODE" "需要改名"
+        [ "$RENAME_MODE" = "keep" ] && { echo "$(ui_t rm_is_keep)"; pause_; continue; }
+        rename_flow "$RENAME_MODE" "$(ui_t rm_need_rename)"
         pause_ ;;
       6) undo_rename; pause_ ;;
       7) edit_plan && { PLAN_EDITED=1; show_plan; }; pause_ ;;
       8) RENAME_MODE="keep"; SUGGEST_PATTERNS=""; REGEX_EXPR=""; save_conf
-         echo "已设为不改名"; pause_ ;;
+         echo "$(ui_t rm_set_keep)"; pause_ ;;
       9) return ;;
     esac
   done
@@ -2361,10 +2487,10 @@ pick_dir() {
   # 两列：左边操作名，右边当前值（跟设置菜单同一套排版）
   # 「上次使用」放最前（这就是那个让人困惑的来源，现在标出来并可选）
   if [ -n "${DIR:-}" ] && [ -d "$DIR" ] && [ "$DIR" != "$PWD" ]; then
-    disp+=("$(printf '%s\t%s' '上次使用' "$(short_dir "$DIR")" | two_col)")
+    disp+=("$(printf '%s\t%s' "$(ui_t pd_last)" "$(short_dir "$DIR")" | two_col)")
     pathes+=("$DIR")
   fi
-  disp+=("$(printf '%s\t%s' '当前目录' "$(short_dir "$PWD")" | two_col)")
+  disp+=("$(printf '%s\t%s' "$(ui_t pd_current)" "$(short_dir "$PWD")" | two_col)")
   pathes+=("$PWD")
 
   # 最近目录不再一条条铺在这个菜单里，收进子菜单（否则扫过的盘一多就刷屏）
@@ -2382,23 +2508,23 @@ pick_dir() {
   if [ "${#rlines[@]}" -gt 0 ]; then
     local rl
     for rl in "${rlines[@]}"; do
-      disp+=("$(printf '%s\t%s' '最近' "$(short_dir "$rl")" | two_col)")
+      disp+=("$(printf '%s\t%s' "$(ui_t pd_recent)" "$(short_dir "$rl")" | two_col)")
       pathes+=("$rl")
     done
   fi
-  disp+=("手动输入 / 拖入路径")
+  disp+=("$(ui_t pd_manual)")
   pathes+=("")
   disp+=("$(ui_t ui_back)")
 
   hr
   UI_COLHEAD="$(printf '%s\t%s' "$(ui_t set_col_item)" "$(ui_t col_current)" | two_col)"
-  ui_pick "选择目录" "${disp[@]}" || { UI_COLHEAD=""; return 1; }
+  ui_pick "$(ui_t pd_title)" "${disp[@]}" || { UI_COLHEAD=""; return 1; }
   UI_COLHEAD=""
   [ "$PICK_IDX" -ge "${#pathes[@]}" ] && return 1
   p="${pathes[$PICK_IDX]}"
 
   if [ -z "$p" ]; then
-    echo "把目录拖进来，或输入路径（Tab 可补全，空格不用自己转义）："
+    echo "$(ui_t pd_prompt)"
     read -e -r -p "> " p || return 1
     p="${p%\"}"; p="${p#\"}"; p="${p%\'}"; p="${p#\'}"
     p="${p//\\ / }"                     # Finder 拖拽带来的 "\ " 还原成空格
@@ -2408,15 +2534,15 @@ pick_dir() {
       "~/"*) p="$HOME/${p#\~/}" ;;
     esac
     p="${p%/}"
-    [ -z "$p" ] && { echo "输入为空"; return 1; }
+    [ -z "$p" ] && { echo "$(ui_t pd_empty)"; return 1; }
     case "$p" in
-      *'$'*|*'`'*) echo "路径里包含 \$ 或反引号，已拒绝（防止命令执行）"; return 1 ;;
+      *'$'*|*'`'*) echo "$(ui_t pd_inject)"; return 1 ;;
     esac
   fi
 
-  [ -d "$p" ] || { echo "不是有效目录: $p"; return 1; }
+  [ -d "$p" ] || { printf "$(ui_t pd_notdir)\n" "$p"; return 1; }
   DIR="$p"; add_recent "$DIR"; report_path; save_conf
-  echo "已选: $(short_dir "$DIR")"; return 0
+  printf "$(ui_t pd_selected)\n" "$(short_dir "$DIR")"; return 0
 }
 
 # ---------- 路径设置 ----------
@@ -2452,35 +2578,35 @@ path_menu() {
     _mi=()
     while IFS= read -r _l || [ -n "$_l" ]; do [ -n "$_l" ] && _mi+=("$_l"); done <<EOF
 $(printf '%s\t%s\n' \
-  "输出目录" "$([ -n "$OUTDIR" ] && short_dir "$OUTDIR" || printf '默认')" \
-  "处理日志" "$([ -n "$LOGPATH" ] && printf '%s' "${LOGPATH##*/}" || printf '默认')" \
-  "报告目录" "$([ -n "$REPORTDIR" ] && short_dir "$REPORTDIR" || printf '默认')" \
-  "查看完整路径" "" \
+  "$(ui_t pm_out)" "$([ -n "$OUTDIR" ] && short_dir "$OUTDIR" || ui_t pm_default)" \
+  "$(ui_t pm_log)" "$([ -n "$LOGPATH" ] && printf '%s' "${LOGPATH##*/}" || ui_t pm_default)" \
+  "$(ui_t pm_rep)" "$([ -n "$REPORTDIR" ] && short_dir "$REPORTDIR" || ui_t pm_default)" \
+  "$(ui_t pm_full)" "" \
   "$(ui_t set_back)" "" | two_col)
 EOF
     UI_COLHEAD="$(printf '%s\t%s' "$(ui_t set_col_item)" "$(ui_t col_current)" | two_col)"
-    ui_pick "路径设置" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
+    ui_pick "$(ui_t pm_title)" "${_mi[@]}" || { UI_COLHEAD=""; return 0; }
     UI_COLHEAD=""
     c=$((PICK_IDX+1))
     case "$c" in
-      1) ui_pick "输出目录" \
-           "默认：<源目录>/_reindexed — 跟源文件同一块盘" \
-           "本机：~/Movies/video-fixed — 快，占内部盘" \
-           "其他路径 — 可把文件夹拖进来" \
-           "不改，返回" || return 0
+      1) ui_pick "$(ui_t pm_out)" \
+           "$(ui_t pm_out_opt1)" \
+           "$(ui_t pm_out_opt2)" \
+           "$(ui_t pm_out_opt3)" \
+           "$(ui_t pm_keep)" || return 0
          case "$PICK_IDX" in
-           0) OUTDIR=""; save_conf; echo "  已设为默认位置" ;;
-           1) OUTDIR="$HOME/Movies/video-fixed"; save_conf; echo "  已设为 $(short_dir "$OUTDIR")" ;;
-           2) read -e -r -p "  路径（Tab 可补全，也可拖进来）> " w || true
+           0) OUTDIR=""; save_conf; echo "$(ui_t pm_set_default)" ;;
+           1) OUTDIR="$HOME/Movies/video-fixed"; save_conf; printf "$(ui_t pm_set_to)\n" "$(short_dir "$OUTDIR")" ;;
+           2) read -e -r -p "$(ui_t pm_path_prompt)" w || true
               w="${w%\"}"; w="${w#\"}"; w="${w//\\ / }"; w="${w%/}"
-              case "$w" in "") ;; *) OUTDIR="$w"; save_conf; echo "  已设为 $(short_dir "$OUTDIR")" ;; esac ;;
+              case "$w" in "") ;; *) OUTDIR="$w"; save_conf; printf "$(ui_t pm_set_to)\n" "$(short_dir "$OUTDIR")" ;; esac ;;
          esac ;;
-      2) echo " 例: ~/Desktop/处理日志.log（目录不存在会自动建）"
-         read -e -r -p "  日志完整路径（Tab 补全）[回车不改，- 恢复默认]: " v || true
+      2) echo "$(ui_t pm_log_hint)"
+         read -e -r -p "$(ui_t pm_log_prompt)" v || true
          case "$v" in "") ;; -) LOGPATH="" ;; *) LOGPATH="$v" ;; esac
          save_conf ;;
-      3) echo " 扫描报告和改名日志都放这个目录"
-         read -e -r -p "  目录（Tab 补全）[回车不改，- 恢复默认]: " v || true
+      3) echo "$(ui_t pm_rep_hint)"
+         read -e -r -p "$(ui_t pm_rep_prompt)" v || true
          case "$v" in "") ;; -) REPORTDIR="" ;; *) REPORTDIR="${v%/}" ;; esac
          save_conf ;;
       4) show_paths; pause_ ;;
