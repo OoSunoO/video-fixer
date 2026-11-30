@@ -78,11 +78,19 @@ umask 077
 # ============================================================
 
 set -u
-VERSION="1.6"
+VERSION="1.7"
 TOOLS_BRAND="SOLARUMA TOOLS"       # 工具集标识（弱化显示）
 TOOL_TITLE="VIDEO REPAIR"          # 当前工具名（视觉主体）
 TOOL_PRODUCT="Video Repair Utility"
 TOOL_TAGLINE="Repair damaged video files."
+
+# 版式阈值：终端一窄，终端自己就会把长行折成两行，一条标题看着就是两条。
+# 这几个数放在最前面——ui_term_size() 也要用（量不到 sane 宽度时按默认处理）。
+BRAND_MIN_COLS=37     # 「SOLARUMA TOOLS · VIDEO REPAIR  v1.7」
+BRAND_MID_COLS=30     # 「SOLARUMA · VIDEO REPAIR v1.7」
+BRAND_TINY_COLS=20    # 「VIDEO REPAIR  v1.7」
+BANNER_MIN_COLS=71    # figlet 大字块（含两格缩进）实际占的列数
+BANNER_MIN_ROWS=16    # 比这更矮就把菜单挤没了，大字块退化成一行
 
 # ---------- 颜色（太阳科技视觉语言）----------
 # 只在真终端启用：管道/重定向/TERM=dumb 时全部为空串，
@@ -251,9 +259,37 @@ ui_clears() {
   [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]
 }
 
+# 终端实际尺寸。$COLUMNS/$LINES 在交互 shell 里经常没导出（脚本读不到），
+# 这时去问 stty；再不行才退回老默认值 58×24。
+# banner 的取舍全靠它：猜错宽度，一条标题就会被终端折成两条。
+ui_term_size() {   # → "列 行"
+  local c="${COLUMNS:-}" r="${LINES:-}" s=""
+  case "$c" in ''|*[!0-9]*) c="" ;; esac
+  case "$r" in ''|*[!0-9]*) r="" ;; esac
+  if [ -z "$c" ] || [ -z "$r" ]; then
+    # 没有控制终端时打开 /dev/tty 会失败，报错由内层子 shell 吃掉（外层重定向管不到它）
+    s=$( (stty size </dev/tty) 2>/dev/null ) || s=""
+    case "$s" in
+      *' '*)
+        [ -z "$r" ] && r="${s%% *}"
+        [ -z "$c" ] && c="${s##* }" ;;
+    esac
+  fi
+  # stty 偶尔给出 0×0（没有 winsize 的 pty）：那等于没量到，别拿它去算字号
+  case "$c" in ''|*[!0-9]*|0) c=58 ;; esac
+  case "$r" in ''|*[!0-9]*|0) r=24 ;; esac
+  [ "$c" -lt "$BRAND_TINY_COLS" ] && c=58
+  printf '%s %s' "$c" "$r"
+}
+
+ui_cols() { local s; s=$(ui_term_size); printf '%s' "${s%% *}"; }
+
+# 返回值就是「到底清没清」：主循环据此决定能不能安全地重画品牌行。
+# 清不了屏（管道 / TERM=dumb / 日志回放）时还每帧重画，屏幕上就会留下
+# 「上一条 + 这一条」两行一样的标题——v1.6 的 banner 重复就是这么来的。
 ui_clear() {
-  ui_clears && printf '\033[H\033[2J'
-  return 0
+  ui_clears || return 1
+  printf '\033[H\033[2J'
 }
 
 # 一次性回执：单槽，只存「最新一条」——用赋值覆盖，绝不拼接。
@@ -426,7 +462,9 @@ recent_file()   { printf '%s/recent.txt' "$CACHE"; }
 
 # 分隔线跟随终端宽度，窄终端不外溢（上限 58，下限 20）
 hr() {
-  local w="${COLUMNS:-58}"
+  # 用和 banner 同一个宽度来源：$COLUMNS 没导出时也能拿到真宽度，否则 58 宽的杠
+  # 挤进 40 列终端会自己折成两条，看着又是一堆多出来的横线
+  local w; w=$(ui_cols)
   case "$w" in ''|*[!0-9]*) w=58 ;; esac
   [ "$w" -gt 58 ] && w=58
   [ "$w" -lt 20 ] && w=20
@@ -3287,9 +3325,18 @@ if [ -n "${DIR:-}" ] && [ ! -d "$DIR" ]; then
 fi
 
 # ---------- 品牌：启动 banner 与收尾语 ----------
+# 宽度阈值在文件顶部（BRAND_* / BANNER_*）：大字块和字标行都按它降档，
+# 绝不让终端替我们折行——折出来的第二行就是用户报的「多出来的一条」。
 show_banner() {
   [ -t 1 ] || return 0
   [ "${TERM:-dumb}" = "dumb" ] && return 0
+  local sz c r
+  sz=$(ui_term_size); c=${sz%% *}; r=${sz##* }
+  # 宽度不够画大字只会折成一片噪点（58 列终端实测折成 12 行），
+  # 不如老老实实给一行字标：宁可小，不能重复。
+  if [ "$c" -lt "$BANNER_MIN_COLS" ] || [ "$r" -lt "$BANNER_MIN_ROWS" ]; then
+    brand_line; return 0
+  fi
   # 大字用 figlet ansi_shadow 字体生成（"SOLARUMA"，69 列），
   # 配色照搬 Hermes 自身 banner 的三档金色渐变：亮金 → 琥珀 → 古铜。
   printf '\n'
@@ -3308,12 +3355,30 @@ show_banner() {
 }
 
 # 首轮之后收成一行，避免每次重绘都刷 8 行
+# 窄到放不下时逐级退化，绝不让终端替我们折行（折行 = 一条变两条）
 brand_line() {
-  printf '  %s%s%s%s %s·%s %s%s%s%s  %sv%s%s\n' \
-    "$C_DIM" "$C_BLUE" "$TOOLS_BRAND" "$C_RST" \
-    "$C_DIM" "$C_RST" \
-    "$C_B" "$C_GOLD" "$TOOL_TITLE" "$C_RST" \
-    "$C_DIM" "$VERSION" "$C_RST"
+  local w; w=$(ui_cols)
+  case "$w" in ''|*[!0-9]*) w=58 ;; esac
+  if [ "$w" -ge "$BRAND_MIN_COLS" ]; then
+    printf '  %s%s%s%s %s·%s %s%s%s%s  %sv%s%s\n' \
+      "$C_DIM" "$C_BLUE" "$TOOLS_BRAND" "$C_RST" \
+      "$C_DIM" "$C_RST" \
+      "$C_B" "$C_GOLD" "$TOOL_TITLE" "$C_RST" \
+      "$C_DIM" "$VERSION" "$C_RST"
+  elif [ "$w" -ge "$BRAND_MID_COLS" ]; then
+    # 「SOLARUMA TOOLS」放不下时先砍 TOOLS，别把品牌整个砍掉
+    printf '  %s%s%s%s %s·%s %s%s%s%s %sv%s%s\n' \
+      "$C_DIM" "$C_BLUE" "${TOOLS_BRAND% TOOLS}" "$C_RST" \
+      "$C_DIM" "$C_RST" \
+      "$C_B" "$C_GOLD" "$TOOL_TITLE" "$C_RST" \
+      "$C_DIM" "$VERSION" "$C_RST"
+  elif [ "$w" -ge "$BRAND_TINY_COLS" ]; then
+    printf '  %s%s%s%s  %sv%s%s\n' \
+      "$C_B" "$C_GOLD" "$TOOL_TITLE" "$C_RST" \
+      "$C_DIM" "$VERSION" "$C_RST"
+  else
+    printf '  %sv%s%s\n' "$C_DIM" "$VERSION" "$C_RST"
+  fi
 }
 
 vf_bye() {
@@ -3322,13 +3387,15 @@ vf_bye() {
 }
 
 while true; do
-  ui_clear
+  # 清屏成功 = 上一帧整个被抹掉，这时重画品牌行屏幕上也只有一条；
+  # 清不了屏（管道 / TERM=dumb / 日志回放）就只在首帧打一次，绝不每帧追加。
+  if ui_clear; then _vf_cleared=1; else _vf_cleared=0; fi
   report_path
   if [ "${VF_BANNER_DONE:-0}" = "0" ]; then
     VF_BANNER_DONE=1
-    # 真终端给完整 banner；管道里给一行纯文本，别让日志失去标题
+    # 真终端给完整 banner（终端不够宽时 show_banner 自己退化成一行）；管道里给一行纯文本
     if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then show_banner; else brand_line; fi
-  else
+  elif [ "$_vf_cleared" = "1" ]; then
     brand_line
   fi
   # 一次性回执（语言设置等）：作为普通一行排在品牌行下面、分隔线上面。

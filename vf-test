@@ -59,12 +59,13 @@ cnt(){ # cnt 文本 子串 → 出现次数（回执去重用：累积 bug 会�
 }
 # 整行都是「─」的行数（分隔线）。只认一整行，避免把含横线的文案算进来。
 hr_cnt(){ printf '%s\n' "$1" | grep -c '^─\+$' ; }
-# 取输出里最后一次主菜单帧：从最后一条品牌行到结尾
-frame_last(){ printf '%s\n' "$1" | awk '/SOLARUMA TOOLS · VIDEO REPAIR/{st=NR} {a[NR]=$0} END{for(i=st;i<=NR;i++) print a[i]}'; }
+# 取输出里「某一帧」：从匹配 $2 的那一行起，到它后面的第一条分隔线（含）。
+# v1.7 起品牌行整场只打一次，不能再用「最后一条品牌行」当锚点。
+frame_at(){ printf '%s\n' "$1" | awk -v p="$2" '$0 ~ p {f=1} f {print} f && /^─+$/ {exit}'; }
 # 帧的头三行是什么：brand / notice / hr / item
 frame_roles(){
   printf '%s\n' "$1" | head -3 | awk '
-    /SOLARUMA TOOLS · VIDEO REPAIR/ {print "brand"; next}
+    /SOLARUMA TOOLS · VIDEO REPAIR|VIDEO REPAIR  v/ {print "brand"; next}
     /^─+$/                          {print "hr"; next}
     /设为|set to/                   {print "notice"; next}
                                     {print "other"}' | paste -sd'|' -
@@ -77,6 +78,8 @@ trap cleanup EXIT INT TERM
 export VF_CONF="$T/config"
 export VF_CACHE="$T/cache"
 export NO_COLOR=1              # 断言比对不受颜色码干扰
+# 终端尺寸也钉死：banner/分隔线会按宽度退化，断言不能被跑测试那个窗口的大小左右
+export COLUMNS=80 LINES=40
 mkdir -p "$T/cache" "$T/fix"
 
 echo "${D}环境: $T${Z}"
@@ -480,7 +483,7 @@ t_render(){
   reset_conf
   echo "${Y}── render ──${Z}"
   local o
-  eq "--version 带产品名" "Video Repair Utility  v1.6" "$("$TOOL" --version)"
+  eq "--version 带产品名" "Video Repair Utility  v1.7" "$("$TOOL" --version)"
 
   conf "$T/fix" 0 REINDEX move
   o=$(run '8')
@@ -606,11 +609,15 @@ t_frame(){
   # 每帧 1 条分隔线；曾经就是这 5 条 58 宽的横线被当成「多出来的杠」。
   printf "DIR=''\nDEPTH=1\nSTATUSES='REINDEX,EXT'\nAFTER=keep\nACTION=rename\nLANG_UI=zh\n" > "$VF_CONF"
   local op; op=$(printf '6\n8\n2\n8\n1\n9\n8\n' | env -u LANG_UI "$TOOL" 2>&1)
-  local fr; fr=$(frame_last "$op")
 
   eq "连切两次语言：回执只出现一次"          "1" "$(cnt "$op" '界面语言已设为')"
+  # v1.7：管道里品牌行整场只打一次——每帧都重印正是 banner 重复的根源
+  eq "整场品牌行 = 1 条（不随帧数增长）"      "1" "$(cnt "$op" 'SOLARUMA TOOLS')"
+  local f1; f1=$(frame_at "$op" 'SOLARUMA TOOLS')
+  eq "首帧帧序：品牌行 → 分隔线"              "brand|hr" "$(frame_roles "$f1")"
+  local fr; fr=$(frame_at "$op" '界面语言已设为')
   eq "主菜单帧分隔线 = 1 条（和 1.4 一致）"   "1" "$(hr_cnt "$fr")"
-  eq "帧序：品牌行 → 回执 → 分隔线"          "brand|notice|hr" "$(frame_roles "$fr")"
+  eq "帧序：回执 → 分隔线（回执不压在杠下面）" "notice|hr" "$(frame_roles "$fr")"
   has "回执本身不带横线"                     "$fr" "  界面语言已设为：中文"
   # 整段的分隔线总数 = 帧数，多画一条就会被这条抓住
   eq "整段分隔线总数 = 帧数（5）"            "5" "$(hr_cnt "$op")"
@@ -618,9 +625,10 @@ t_frame(){
   # 英文界面同样只要 1 条，且回执同样是普通一行（中文进去、切成 English，回执用新语言）
   printf "DIR=''\nDEPTH=1\nSTATUSES='REINDEX,EXT'\nAFTER=keep\nACTION=rename\nLANG_UI=zh\n" > "$VF_CONF"
   local oe; oe=$(printf '6\n8\n2\n9\n8\n' | env -u LANG_UI "$TOOL" 2>&1)
-  local fe; fe=$(frame_last "$oe")
+  local fe; fe=$(frame_at "$oe" 'UI language set to')
   eq "英文界面主菜单帧分隔线 = 1 条"          "1" "$(hr_cnt "$fe")"
-  eq "英文界面帧序：品牌行 → 回执 → 分隔线"   "brand|notice|hr" "$(frame_roles "$fe")"
+  eq "英文界面帧序：回执 → 分隔线"            "notice|hr" "$(frame_roles "$fe")"
+  eq "英文界面品牌行 = 1 条"                  "1" "$(cnt "$oe" 'SOLARUMA TOOLS')"
   has "英文回执是普通文本行"                 "$fe" "UI language set to: English"
   hasnt "英文界面无未翻译标记"               "$oe" "⟦"
 
@@ -706,17 +714,133 @@ PTYPY
 }
 
 # ============================================================
+# banner：屏幕上任何时候只有一条品牌行，整场只出现一次。
+# v1.6 的 bug 就在这条边界上：品牌行每帧重画，能不能只看到一条全靠「先清屏」。
+# 清不了屏（管道 / 日志回放）就一帧一条；终端不够宽时还会被终端折成两条。
+# 这里同时钉住两件事：管道里整场 1 条；pty 里任一帧 ≤ 1 条且一行都不折行。
+t_banner(){
+  reset_conf
+  echo "${Y}── banner（品牌行只出现一次 / 不折行）──${Z}"
+
+  # ---- D：管道。清不了屏，只能靠「真的少打一次」----
+  local o1; o1=$(printf '6\n9\n8\n' | env -u LANG_UI "$TOOL" 2>&1)
+  eq "D 管道：全程 SOLARUMA TOOLS = 1 次"   "1" "$(cnt "$o1" 'SOLARUMA TOOLS')"
+  eq "D 管道：管道里不画大字块"             "0" "$(cnt "$o1" '╚════██║')"
+  eq "D 管道：3 帧 = 3 条分隔线"            "3" "$(hr_cnt "$o1")"
+  has "D 管道：菜单照常渲染"                "$o1" "退出"
+
+  # 设置来回收 3 次：帧数翻倍，品牌行不许跟着涨
+  local o2; o2=$(printf '6\n9\n6\n9\n6\n9\n8\n' | env -u LANG_UI "$TOOL" 2>&1)
+  eq "D 管道：设置来回收 3 次仍只有 1 条"   "1" "$(cnt "$o2" 'SOLARUMA TOOLS')"
+  eq "D 管道：7 帧 = 7 条分隔线"            "7" "$(hr_cnt "$o2")"
+
+  # 英文界面同样只 1 条
+  local o3; o3=$(printf '6\n9\n8\n' | env -u LANG_UI "$TOOL" --lang en 2>&1)
+  eq "D 管道：英文界面也只有 1 条品牌行"     "1" "$(cnt "$o3" 'SOLARUMA TOOLS')"
+
+  # ---- E：伪终端。按清屏序列切帧，逐帧数 ----
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "  ${D}(跳过 pty 用例：本机没有 python3)${Z}"; return
+  fi
+  mkdir -p "$T/bin"
+  cat > "$T/bin/fzf" <<'FAKEFZF'
+#!/bin/bash
+Q="${VF_PICKQUEUE:?}"
+v=$(head -n1 "$Q" 2>/dev/null)
+[ -n "$v" ] && { tail -n +2 "$Q" > "$Q.t" && mv "$Q.t" "$Q"; } || exit 130
+sel=$(grep -F -m1 -- "$v")
+[ -z "$sel" ] && exit 130
+printf '%s\n' "$sel"
+FAKEFZF
+  chmod +x "$T/bin/fzf"
+
+  cat > "$T/bannerpty.py" <<'BANNERPTY'
+import os, pty, re, select, sys, unicodedata, fcntl, termios, struct
+tool, conf, cache, stub, cols, rows = sys.argv[1:7]
+cols, rows = int(cols), int(rows)
+queue = conf + ".picks"
+open(queue, "w").write("\n".join(["设置", "返回上级", "退出"]) + "\n")
+env = dict(os.environ)
+env.update({"TERM": "xterm-256color", "VF_CONF": conf, "VF_CACHE": cache,
+            "COLUMNS": str(cols), "LINES": str(rows), "VF_PICKQUEUE": queue,
+            "PATH": stub + ":" + env.get("PATH", "/usr/bin:/bin")})
+env.pop("LANG_UI", None)
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvpe(tool, [tool], env)
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+buf = b""
+while True:
+    r, _, _ = select.select([fd], [], [], 20)
+    if not r:
+        break
+    try:
+        d = os.read(fd, 65536)
+    except OSError:
+        break
+    if not d:
+        break
+    buf += d
+os.waitpid(pid, 0)
+txt = buf.decode("utf-8", "replace")
+clear = "\x1b[H\x1b[2J"
+segs = txt.split(clear)[1:]          # 每段 = 清屏之后的一帧
+esc = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07")
+def dw(s):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+brand_max = 0
+brand_total = 0
+overflow = 0
+for seg in segs:
+    lines = [l.replace("\r", "").rstrip() for l in esc.sub("", seg).split("\n")]
+    # 「品牌行」= 这一行是不是标题行：宽终端是 SOLARUMA TOOLS · VIDEO REPAIR，
+    # 窄到 37 列以下时工具集前缀被丢掉，只剩 VIDEO REPAIR —— 两种都算同一行标题
+    b = [l for l in lines if "SOLARUMA TOOLS" in l or "VIDEO REPAIR" in l]
+    brand_total += len(b)
+    brand_max = max(brand_max, len(b))
+    for l in lines:
+        if ("SOLARUMA" in l or "VIDEO" in l) and dw(l) > cols:
+            overflow += 1
+print("frames=%d" % len(segs))
+print("brand_max=%d" % brand_max)
+print("brand_total=%d" % brand_total)
+print("art=%d" % txt.count("╚════██║"))
+print("overflow=%d" % overflow)
+print("quit=%d" % (1 if "☀" in txt else 0))
+BANNERPTY
+
+  local sz c r want
+  for sz in "80 40 1" "58 24 0" "36 24 0"; do
+    set -- $sz; c=$1; r=$2; want=$3
+    printf "DIR=''\nDEPTH=1\nSTATUSES='REINDEX,EXT'\nAFTER=keep\nACTION=rename\nLANG_UI=zh\n" > "$VF_CONF"
+    local bo; bo=$(python3 "$T/bannerpty.py" "$TOOL" "$VF_CONF" "$VF_CACHE" "$T/bin" "$c" "$r" 2>&1)
+    local rc2=$?
+    if [ "$rc2" -ne 0 ]; then
+      ng "E pty ${c}×${r}：用例能跑完" "正常退出" "$(printf '%s' "$bo" | tail -2)"; continue
+    fi
+    bg(){ printf '%s\n' "$bo" | sed -n "s/^$1=//p" | head -1; }
+    local bmx; bmx=$(bg brand_max); bmx=${bmx:-9}
+    eq "E pty ${c}×${r}：任一帧内品牌行 ≤ 1"  "1" "$([ "$bmx" -le 1 ] && echo 1 || echo 0)"
+    eq "E pty ${c}×${r}：大字块 $want 个"      "$want" "$(bg art)"
+    eq "E pty ${c}×${r}：品牌行没有超宽折行"   "0" "$(bg overflow)"
+    eq "E pty ${c}×${r}：走完退出"             "1" "$(bg quit)"
+    # 真终端里每帧清屏后重画一行是对的：两帧各一条，但任一帧都 ≤ 1
+    eq "E pty ${c}×${r}：2 帧共 2 条（每帧 1 条）" "2" "$(bg brand_total)"
+  done
+}
+
+# ============================================================
 echo "${D}生成 fixture...${Z}"; echo
 [ -x "$TOOL" ] || { echo "${R}找不到被测程序: $TOOL${Z}" >&2; exit 2; }
 
 if [ -z "$GROUPS_ARG" ]; then
-  t_scan; t_process; t_ui; t_safety; t_polish; t_i18n; t_frame; t_tty; t_render
+  t_scan; t_process; t_ui; t_safety; t_polish; t_i18n; t_frame; t_banner; t_tty; t_render
 else
   for g in $GROUPS_ARG; do
     case "$g" in
       scan) t_scan ;; process) t_process ;; ui) t_ui ;;
       safety) t_safety ;; polish) t_polish ;; i18n) t_i18n ;; frame) t_frame ;;
-      tty) t_tty ;; render) t_render ;;
+      banner) t_banner ;; tty) t_tty ;; render) t_render ;;
       *) echo "${R}未知组: $g${Z}" >&2 ;;
     esac
   done
