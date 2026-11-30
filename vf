@@ -640,6 +640,43 @@ i18n_zh() {
   M_set_col_item='项'
   M_set_title='设置'
   M_ui_back_arrow='← 返回'
+  # 状态多选
+  M_st_cur='  当前是：%s'
+  M_st_title='处理哪些状态'
+  M_st_keep='  保持 %s'
+  M_st_chosen='  要处理这 %s 类：%s'
+  M_st_keep2='  保持 %s（选的还是这 %s 类）'
+  # 处理方式
+  M_act_opt_rename='智能（推荐）— 后缀不对就改后缀；索引坏了才重封装'
+  M_act_opt_remux='一律重封装 — 不管什么状态都重新封装一遍，文件格式不变'
+  M_act_set='  已设为 %s'
+  # 源文件去向
+  M_aft_title='源文件去向'
+  M_aft_opt_keep='留在原地 — 最保守，什么都不动'
+  M_aft_opt_move='移到 %s/ — 推荐，主目录只留正常文件'
+  M_aft_opt_del='删除（要再手敲 DELETE）'
+  M_aft_set_keep='  已设为：留在原地'
+  M_aft_set_move='  已设为：移到 %s/'
+  M_aft_del_confirm='  删了就找不回来。确认请输入 DELETE: '
+  M_aft_set_del='  已设为：删除'
+  M_aft_keep='  没输入 DELETE，保持 %s'
+  # 扫描范围
+  M_dep_title='扫描范围'
+  M_dep_opt_0='只看当前文件夹 — 不进子文件夹'
+  M_dep_opt_1='当前文件夹 + 一层子文件夹 — 推荐'
+  M_dep_opt_9='一直往下翻 — 最多 9 层，文件多时很慢'
+  M_dep_keep='不改，返回'
+  M_dep_set='  已设为：%s'
+  # 解码检查
+  M_dec_title='解码检查'
+  M_dec_opt_off='关 — 只看文件头，快'
+  M_dec_opt_on='开（慢，逐个真解码 30 秒）'
+  M_dec_set='  已设为 %s'
+  # 索引前置
+  M_fs_title='索引前置'
+  M_fs_opt_off='关 — 本地播放够用，写得更快（推荐）'
+  M_fs_opt_on='开 — 网页/边下边播才需要，会多写一遍整文件'
+  M_fs_set='  已设为 %s'
 }
 
 # shellcheck disable=SC2034
@@ -848,6 +885,43 @@ i18n_en() {
   M_set_col_item='Item'
   M_set_title='Settings'
   M_ui_back_arrow='← Back'
+  # Status multi-select
+  M_st_cur='  Currently: %s'
+  M_st_title='Which statuses?'
+  M_st_keep='  Keeping %s'
+  M_st_chosen='  %s categories selected: %s'
+  M_st_keep2='  Keeping %s (still %s categories)'
+  # Method
+  M_act_opt_rename='Smart (recommended) -- fix the extension when it is wrong; remux only when the index is broken'
+  M_act_opt_remux='Always remux -- remux everything regardless of status, container unchanged'
+  M_act_set='  Set to %s'
+  # Source files
+  M_aft_title='Where do source files go?'
+  M_aft_opt_keep='Leave in place -- most conservative, nothing moves'
+  M_aft_opt_move='Move to %s/ -- recommended, keeps the folder clean'
+  M_aft_opt_del='Delete (requires typing DELETE)'
+  M_aft_set_keep='  Set to: leave in place'
+  M_aft_set_move='  Set to: move to %s/'
+  M_aft_del_confirm='  Deletion is permanent. Type DELETE to confirm: '
+  M_aft_set_del='  Set to: delete'
+  M_aft_keep='  DELETE not entered, keeping %s'
+  # Scan depth
+  M_dep_title='Scan depth'
+  M_dep_opt_0='Current folder only -- no subfolders'
+  M_dep_opt_1='Current folder + 1 level -- recommended'
+  M_dep_opt_9='Go deep -- up to 9 levels, slow on large folders'
+  M_dep_keep='Leave unchanged'
+  M_dep_set='  Set to: %s'
+  # Decode check
+  M_dec_title='Decode check'
+  M_dec_opt_off='Off -- header only, fast'
+  M_dec_opt_on='On (slow -- really decodes 30s of every file)'
+  M_dec_set='  Set to %s'
+  # Faststart
+  M_fs_title='Faststart'
+  M_fs_opt_off='Off -- fine for local playback, writes faster (recommended)'
+  M_fs_opt_on='On -- needed for web streaming, rewrites the whole file'
+  M_fs_set='  Set to %s'
 }
 
 i18n_load() {
@@ -2242,9 +2316,9 @@ EOF
          for i_st in "${allst_st[@]}"; do
            items_st+=("$(status_label "$i_st")")
          done
-         echo "  当前是：${STATUSES}"
+         printf "$(ui_t st_cur)\n" "$(statuses_short)"
          # 勾选式，和清理菜单同一套；返回 = 不改
-         ui_check "处理哪些状态" "${items_st[@]}" || { echo "  保持 ${STATUSES}"; continue; }
+         ui_check "$(ui_t st_title)" "${items_st[@]}" || { printf "$(ui_t st_keep)\n" "$(statuses_short)"; continue; }
          local newv=""
          for k2 in "${CHECK_IDX[@]}"; do
            newv="${newv:+$newv,}${allst_st[$k2]}"
@@ -2255,49 +2329,49 @@ EOF
          done
          if [ "$newv" != "$STATUSES" ]; then
            STATUSES="$newv"; save_conf
-           echo "  要处理这 ${#CHECK_IDX[@]} 类：${_sl}"
+           printf "$(ui_t st_chosen)\n" "${#CHECK_IDX[@]}" "$_sl"
          else
-           echo "  保持 ${STATUSES}（选的还是这 ${#CHECK_IDX[@]} 类）"
+           printf "$(ui_t st_keep2)\n" "$(statuses_short)" "${#CHECK_IDX[@]}"
          fi ;;
-      2) ui_pick "处理方式" \
-           "智能（推荐）— 后缀不对就改后缀；索引坏了才重封装" \
-           "一律重封装 — 不管什么状态都重新封装一遍，文件格式不变" \
+      2) ui_pick "$(ui_t set_action)" \
+           "$(ui_t act_opt_rename)" \
+           "$(ui_t act_opt_remux)" \
            "$(ui_t ui_back_arrow)" || continue
          case "$PICK_IDX" in
            0) ACTION="rename" ;;
            1) ACTION="remux" ;;
            *) continue ;;
          esac
-         save_conf; echo "  已设为 $(action_label)" ;;
-      3) ui_pick "源文件去向" \
-           "留在原地 — 最保守，什么都不动" \
-           "移到 $QDIR_NAME/ — 推荐，主目录只留正常文件" \
-           "删除（要再手敲 DELETE）" \
+         save_conf; printf "$(ui_t act_set)\n" "$(action_label)" ;;
+      3) ui_pick "$(ui_t aft_title)" \
+           "$(ui_t aft_opt_keep)" \
+           "$(printf "$(ui_t aft_opt_move)" "$QDIR_NAME")" \
+           "$(ui_t aft_opt_del)" \
            "$(ui_t ui_back_arrow)" || continue
          case "$PICK_IDX" in
            3) continue ;;
-           0) AFTER="keep"; save_conf; echo "  已设为：留在原地" ;;
-           1) AFTER="move"; save_conf; echo "  已设为：移到 $QDIR_NAME/" ;;
-           2) read -r -p "  删了就找不回来。确认请输入 DELETE: " v || true
+           0) AFTER="keep"; save_conf; echo "$(ui_t aft_set_keep)" ;;
+           1) AFTER="move"; save_conf; printf "$(ui_t aft_set_move)\n" "$QDIR_NAME" ;;
+           2) read -r -p "$(ui_t aft_del_confirm)" v || true
               if [ "$v" = "DELETE" ]; then
-                AFTER="delete"; save_conf; echo "  已设为：删除"
+                AFTER="delete"; save_conf; echo "$(ui_t aft_set_del)"
               else
-                echo "  没输入 DELETE，保持 $(after_label)"
+                printf "$(ui_t aft_keep)\n" "$(after_label)"
               fi ;;
          esac ;;
-      4) ui_pick "扫描范围" \
-           "只看当前文件夹 — 不进子文件夹" \
-           "当前文件夹 + 一层子文件夹 — 推荐" \
-           "一直往下翻 — 最多 9 层，文件多时很慢" \
-           "不改，返回" || continue
+      4) ui_pick "$(ui_t dep_title)" \
+           "$(ui_t dep_opt_0)" \
+           "$(ui_t dep_opt_1)" \
+           "$(ui_t dep_opt_9)" \
+           "$(ui_t dep_keep)" || continue
          case "$PICK_IDX" in
            0) DEPTH=0 ;; 1) DEPTH=1 ;; 2) DEPTH=9 ;; *) continue ;;
          esac
-         save_conf; echo "  已设为：$(depth_label)" ;;
+         save_conf; printf "$(ui_t dep_set)\n" "$(depth_label)" ;;
       5) path_menu ;;
-      6) ui_pick "解码检查" \
-           "关 — 只看文件头，快" \
-           "开（慢，逐个真解码 30 秒）" \
+      6) ui_pick "$(ui_t dec_title)" \
+           "$(ui_t dec_opt_off)" \
+           "$(ui_t dec_opt_on)" \
            "$(ui_t ui_back_arrow)" || continue
          case "$PICK_IDX" in
            0) CHECK_DECODE="0" ;;
@@ -2305,16 +2379,16 @@ EOF
            *) continue ;;
          esac
          save_conf ;;
-      7) ui_pick "索引前置" \
-           "关 — 本地播放够用，写得更快（推荐）" \
-           "开 — 网页/边下边播才需要，会多写一遍整文件" \
+      7) ui_pick "$(ui_t fs_title)" \
+           "$(ui_t fs_opt_off)" \
+           "$(ui_t fs_opt_on)" \
            "$(ui_t ui_back_arrow)" || continue
          case "$PICK_IDX" in
            0) FASTSTART="0" ;;
            1) FASTSTART="1" ;;
            *) continue ;;
          esac
-         save_conf; echo "  已设为 $([ "$FASTSTART" = "1" ] && echo 开 || echo 关)" ;;
+         save_conf; printf "$(ui_t fs_set)\n" "$(onoff "$FASTSTART")" ;;
       8) return ;;
     esac
   done
